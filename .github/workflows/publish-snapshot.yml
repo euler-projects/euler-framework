@@ -19,21 +19,55 @@ jobs:
   publish-snapshot:
     runs-on: ubuntu-latest
     steps:
+      - name: Check active upstream builds
+        id: upstream
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.CROSS_REPO_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Secret CROSS_REPO_DISPATCH_TOKEN is not configured; skipping upstream check."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          sleep 15
+
+          for repo in euler-parent euler-common; do
+            if ! active=$(gh api "repos/euler-projects/${repo}/actions/workflows/publish-snapshot.yml/runs?branch=master&per_page=10" \
+              --jq '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested")] | length'); then
+              echo "::warning::Failed to query upstream euler-projects/${repo} (ensure CROSS_REPO_DISPATCH_TOKEN has Actions:Read access to ${repo}). Proceeding without skipping."
+              active=0
+            fi
+            echo "Upstream ${repo} active publish-snapshot runs: ${active}"
+            if [ "${active:-0}" -gt 0 ]; then
+              echo "::notice::Upstream euler-projects/${repo} is currently running and will cascade-trigger this repository upon completion. Skipping redundant push run."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
+        if: steps.upstream.outputs.skip != 'true'
         uses: actions/checkout@v7
 
       - name: Set up JDK 25
+        if: steps.upstream.outputs.skip != 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
           cache: maven
+          show-download-progress: true
           server-id: central
           server-username-env-var: MAVEN_CENTRAL_USERNAME
           server-password-env-var: MAVEN_CENTRAL_PASSWORD
 
       - name: Verify SNAPSHOT version
         id: version
+        if: steps.upstream.outputs.skip != 'true'
         run: |
           VERSION=$(mvn --batch-mode -q -U -DforceStdout help:evaluate -Dexpression=project.version)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -45,7 +79,7 @@ jobs:
           fi
 
       - name: Deploy SNAPSHOT to Maven Central Portal
-        if: steps.version.outputs.is_snapshot == 'true'
+        if: steps.upstream.outputs.skip != 'true' && steps.version.outputs.is_snapshot == 'true'
         run: mvn --batch-mode -U clean deploy -Pcentral-portal -DskipTests
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -53,6 +87,7 @@ jobs:
 
       - name: Trigger downstream (euler-boot)
         if: |
+          steps.upstream.outputs.skip != 'true' &&
           steps.version.outputs.is_snapshot == 'true' &&
           (github.event_name != 'workflow_dispatch' || inputs.cascade)
         env:
