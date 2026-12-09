@@ -27,5 +27,6 @@
 	</xsl:template>
 	<xsl:template match="/m:project/m:properties/m:revision" />
 	<xsl:template match="/m:project/m:properties/m:main.basedir" />
+	<xsl:template match="/m:project/m:properties/m:maven.deploy.skip" />
 	<xsl:template match="/m:project/m:distributionManagement" />
 </xsl:stylesheet>

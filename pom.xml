@@ -19,6 +19,7 @@
         <java.version>25</java.version>
         <revision>2.0.0-SNAPSHOT</revision>
         <main.basedir>${basedir}</main.basedir>
+        <maven.deploy.skip>true</maven.deploy.skip>
     </properties>
 
     <modules>
@@ -45,6 +46,17 @@
     </scm>
 
     <repositories>
+        <repository>
+            <id>central-portal-snapshots</id>
+            <name>Central Portal Snapshots</name>
+            <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
+            <snapshots>
+                <enabled>true</enabled>
+            </snapshots>
+        </repository>
         <repository>
             <id>euler-snapshot</id>
             <name>euler-snapshot</name>
