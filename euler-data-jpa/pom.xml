@@ -31,6 +31,11 @@
         </dependency>
         <dependency>
             <groupId>org.eulerframework</groupId>
+            <artifactId>euler-security-crypto</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.eulerframework</groupId>
             <artifactId>euler-security-core</artifactId>
             <optional>true</optional>
         </dependency>
@@ -40,6 +45,17 @@
             <artifactId>querydsl-jpa</artifactId>
             <classifier>jakarta</classifier>
             <optional>true</optional>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

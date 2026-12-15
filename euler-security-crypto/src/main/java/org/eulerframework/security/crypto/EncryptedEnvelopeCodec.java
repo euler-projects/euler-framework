@@ -15,7 +15,7 @@
  */
 package org.eulerframework.security.crypto;
 
-import jakarta.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -156,8 +156,7 @@ public final class EncryptedEnvelopeCodec {
         return node.asString();
     }
 
-    @Nullable
-    private static String optionalTextField(JsonNode header, String name) {
+    private static @Nullable String optionalTextField(JsonNode header, String name) {
         JsonNode node = header.get(name);
         if (node == null || node.isNull()) {
             return null;

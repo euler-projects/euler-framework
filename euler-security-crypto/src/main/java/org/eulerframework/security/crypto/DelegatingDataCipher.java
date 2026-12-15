@@ -34,7 +34,7 @@ import java.util.Objects;
  * keys; lookups are therefore case-insensitive (e.g. {@code "aes-256-gcm"}
  * matches {@code "AES-256-GCM"}).
  *
- * <p>{@code null} inputs pass through unchanged in both directions.
+ * <p>Neither inputs nor return values may be {@code null}.
  */
 public final class DelegatingDataCipher implements DataCipher {
 
@@ -76,17 +76,13 @@ public final class DelegatingDataCipher implements DataCipher {
 
     @Override
     public String encrypt(String plaintext) {
-        if (plaintext == null) {
-            return null;
-        }
+        Assert.notNull(plaintext, "plaintext must not be null");
         return this.primary.encrypt(plaintext);
     }
 
     @Override
     public String decrypt(String ciphertext) {
-        if (ciphertext == null) {
-            return null;
-        }
+        Assert.notNull(ciphertext, "ciphertext must not be null");
         EncryptedEnvelopeCodec.Envelope envelope = EncryptedEnvelopeCodec.decode(ciphertext);
         String alg = normalize(envelope.algorithmId());
         DataCipher delegate = this.ciphersByAlg.get(alg);

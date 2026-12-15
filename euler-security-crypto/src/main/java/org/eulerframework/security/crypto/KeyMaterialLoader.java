@@ -15,8 +15,10 @@
  */
 package org.eulerframework.security.crypto;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.crypto.keygen.KeyGenerators;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -82,7 +84,10 @@ public final class KeyMaterialLoader {
      * @param properties algorithm-specific configuration properties
      * @return 32-byte key material
      */
-    public static byte[] load(String alg, String kid, String keyFile, Map<String, String> properties) {
+    public static byte[] load(String alg,
+                              String kid,
+                              @Nullable String keyFile,
+                              @Nullable Map<String, String> properties) {
         Assert.hasText(alg, "alg must not be blank");
         Assert.hasText(kid, "kid must not be blank");
     
@@ -146,6 +151,23 @@ public final class KeyMaterialLoader {
         catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
+    }
+
+    /**
+     * Generate cryptographically random 32-byte (256-bit) key material via
+     * Spring Security Crypto's {@link KeyGenerators#secureRandom(int)}.
+     */
+    public static byte[] generateKey() {
+        return generateKey(KEY_LENGTH_BYTES);
+    }
+
+    /**
+     * Generate cryptographically random key material of {@code keyLengthBytes}
+     * bytes via Spring Security Crypto's {@link KeyGenerators#secureRandom(int)}.
+     */
+    public static byte[] generateKey(int keyLengthBytes) {
+        Assert.isTrue(keyLengthBytes > 0, "keyLengthBytes must be positive");
+        return KeyGenerators.secureRandom(keyLengthBytes).generateKey();
     }
 
     private static void validatePosixPermissions(Path keyFile) {

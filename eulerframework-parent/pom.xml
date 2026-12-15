@@ -56,6 +56,7 @@
         <jackson.version>3.1.1</jackson.version>
         <jasig.version>3.2.2</jasig.version>
         <jedis.version>7.5.3</jedis.version>
+        <jspecify.version>1.0.0</jspecify.version>
         <lettuce.version>7.6.0.RELEASE</lettuce.version>
         <log4j2.version>2.24.2</log4j2.version>
         <mockito.version>5.15.2</mockito.version>
@@ -94,6 +95,12 @@
                 <groupId>com.google.guava</groupId>
                 <artifactId>guava</artifactId>
                 <version>${guava.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.jspecify</groupId>
+                <artifactId>jspecify</artifactId>
+                <version>${jspecify.version}</version>
             </dependency>
 
 

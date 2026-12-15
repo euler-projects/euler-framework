@@ -1,0 +1,60 @@
+/*
+ * Copyright 2013-present the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.eulerframework.data.convert.encrypt;
+
+import org.eulerframework.security.crypto.AesGcmDataCipher;
+import org.eulerframework.security.crypto.DataCipher;
+import org.eulerframework.security.crypto.InMemoryKeyRepository;
+import org.eulerframework.security.crypto.KeyMaterialLoader;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AbstractEncryptedAttributeConverterTest {
+
+    private static final class StringEncryptedConverter extends AbstractEncryptedAttributeConverter<String> {
+
+        StringEncryptedConverter(DataCipher dataCipher) {
+            super(dataCipher);
+        }
+
+        @Override
+        protected String serialize(String value) {
+            return value;
+        }
+
+        @Override
+        protected String deserialize(String plaintext) {
+            return plaintext;
+        }
+    }
+
+    @Test
+    void handlesNullOutsideDataCipherAndRoundTripsNonNullValues() {
+        DataCipher cipher = new AesGcmDataCipher(InMemoryKeyRepository.builder()
+                .addKey(AesGcmDataCipher.ALGORITHM, "k1", KeyMaterialLoader.generateKey())
+                .primaryKid(AesGcmDataCipher.ALGORITHM, "k1")
+                .build());
+        StringEncryptedConverter converter = new StringEncryptedConverter(cipher);
+
+        assertThat(converter.convertToDatabaseColumn(null)).isNull();
+        assertThat(converter.convertToEntityAttribute(null)).isNull();
+
+        String dbValue = converter.convertToDatabaseColumn("alice@example.com");
+        assertThat(dbValue).isNotNull().isNotEqualTo("alice@example.com");
+        assertThat(converter.convertToEntityAttribute(dbValue)).isEqualTo("alice@example.com");
+    }
+}

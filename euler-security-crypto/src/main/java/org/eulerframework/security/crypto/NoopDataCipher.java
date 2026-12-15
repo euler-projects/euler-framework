@@ -17,6 +17,7 @@ package org.eulerframework.security.crypto;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.util.Assert;
 
 import java.util.List;
 
@@ -44,17 +45,13 @@ public final class NoopDataCipher implements DataCipher {
 
     @Override
     public String encrypt(String plaintext) {
-        if (plaintext == null) {
-            return null;
-        }
+        Assert.notNull(plaintext, "plaintext must not be null");
         return EncryptedEnvelopeCodec.encode(ALGORITHM, null, EncryptedEnvelopeCodec.toUtf8(plaintext));
     }
 
     @Override
     public String decrypt(String ciphertext) {
-        if (ciphertext == null) {
-            return null;
-        }
+        Assert.notNull(ciphertext, "ciphertext must not be null");
         EncryptedEnvelopeCodec.Envelope envelope = EncryptedEnvelopeCodec.decode(ciphertext);
         if (!ALGORITHM.equals(envelope.algorithmId())) {
             throw new IllegalStateException(

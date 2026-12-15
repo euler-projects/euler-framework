@@ -15,6 +15,8 @@
  */
 package org.eulerframework.security.crypto;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Set;
 
 /**
@@ -44,7 +46,7 @@ public interface KeyRepository {
     KeyEntry getKey(String alg, String kid);
 
     /** {@code true} if at least one key is registered under {@code alg}. */
-    boolean supports(String alg);
+    boolean supports(@Nullable String alg);
 
     /** All algorithm identifiers known to this repository. */
     Set<String> algorithms();

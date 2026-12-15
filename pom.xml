@@ -27,6 +27,7 @@
         <module>eulerframework-parent</module>
         <module>euler-core</module>
         <module>euler-web-core</module>
+        <module>euler-security-crypto</module>
         <module>euler-security-core</module>
         <module>euler-security-web</module>
         <module>euler-security-webauthn</module>

@@ -15,6 +15,8 @@
  */
 package org.eulerframework.security.crypto;
 
+import org.springframework.security.crypto.keygen.BytesKeyGenerator;
+import org.springframework.security.crypto.keygen.KeyGenerators;
 import org.springframework.util.Assert;
 
 import javax.crypto.Cipher;
@@ -54,26 +56,49 @@ public final class AesGcmDataCipher implements DataCipher {
     private static final int KEY_LENGTH_BYTES = 32;
 
     private final KeyRepository keys;
-    private final SecureRandom secureRandom;
+    private final BytesKeyGenerator ivGenerator;
 
     public AesGcmDataCipher(KeyRepository keys) {
-        this(keys, new SecureRandom());
+        this(keys, KeyGenerators.secureRandom(IV_LENGTH));
+    }
+
+    public AesGcmDataCipher(KeyRepository keys, BytesKeyGenerator ivGenerator) {
+        this.keys = Objects.requireNonNull(keys, "keys");
+        this.ivGenerator = Objects.requireNonNull(ivGenerator, "ivGenerator");
+        if (ivGenerator.getKeyLength() != IV_LENGTH) {
+            throw new IllegalArgumentException("AES-256-GCM requires a " + IV_LENGTH
+                    + "-byte IV generator, got " + ivGenerator.getKeyLength());
+        }
     }
 
     AesGcmDataCipher(KeyRepository keys, SecureRandom secureRandom) {
+        Objects.requireNonNull(secureRandom, "secureRandom");
         this.keys = Objects.requireNonNull(keys, "keys");
-        this.secureRandom = Objects.requireNonNull(secureRandom, "secureRandom");
+        this.ivGenerator = new BytesKeyGenerator() {
+            @Override
+            public int getKeyLength() {
+                return IV_LENGTH;
+            }
+
+            @Override
+            public byte[] generateKey() {
+                byte[] iv = new byte[IV_LENGTH];
+                secureRandom.nextBytes(iv);
+                return iv;
+            }
+        };
     }
 
     @Override
     public String encrypt(String plaintext) {
-        if (plaintext == null) {
-            return null;
-        }
+        Assert.notNull(plaintext, "plaintext must not be null");
         KeyEntry entry = this.keys.getPrimaryKey(ALGORITHM);
         assertKeyLength(entry);
-        byte[] iv = new byte[IV_LENGTH];
-        this.secureRandom.nextBytes(iv);
+        byte[] iv = this.ivGenerator.generateKey();
+        if (iv == null || iv.length != IV_LENGTH) {
+            throw new IllegalStateException("IV generator returned invalid IV length: "
+                    + (iv == null ? "null" : iv.length));
+        }
         byte[] ctWithTag;
         try {
             Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
@@ -90,9 +115,7 @@ public final class AesGcmDataCipher implements DataCipher {
 
     @Override
     public String decrypt(String ciphertext) {
-        if (ciphertext == null) {
-            return null;
-        }
+        Assert.notNull(ciphertext, "ciphertext must not be null");
         EncryptedEnvelopeCodec.Envelope envelope = EncryptedEnvelopeCodec.decode(ciphertext);
         if (!ALGORITHM.equals(envelope.algorithmId())) {
             throw new IllegalStateException(

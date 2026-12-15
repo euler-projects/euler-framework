@@ -55,7 +55,11 @@ public abstract class AbstractEncryptedAttributeConverter<T> implements Attribut
         if (attribute == null) {
             return null;
         }
-        return this.dataCipher.encrypt(serialize(attribute));
+        String plaintext = serialize(attribute);
+        if (plaintext == null) {
+            return null;
+        }
+        return this.dataCipher.encrypt(plaintext);
     }
 
     @Override

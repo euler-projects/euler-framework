@@ -15,6 +15,7 @@
  */
 package org.eulerframework.security.crypto;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
 import java.util.Collections;
@@ -74,7 +75,7 @@ public final class InMemoryKeyRepository implements KeyRepository {
     }
 
     @Override
-    public boolean supports(String alg) {
+    public boolean supports(@Nullable String alg) {
         if (alg == null || alg.isEmpty()) {
             return false;
         }

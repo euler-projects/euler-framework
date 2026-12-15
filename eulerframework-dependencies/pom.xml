@@ -38,6 +38,11 @@
 
             <dependency>
                 <groupId>org.eulerframework</groupId>
+                <artifactId>euler-security-crypto</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eulerframework</groupId>
                 <artifactId>euler-security-core</artifactId>
                 <version>${revision}</version>
             </dependency>
