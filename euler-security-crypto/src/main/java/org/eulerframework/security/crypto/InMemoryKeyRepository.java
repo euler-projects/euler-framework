@@ -17,30 +17,42 @@ package org.eulerframework.security.crypto;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
+import org.springframework.util.CollectionUtils;
 
-import java.util.Collections;
+import java.util.Collection;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 
 /**
- * In-memory {@link KeyRepository} built via {@link #builder()}. This class
- * does not read any configuration on its own; configuration wiring is the
- * responsibility of the caller (typically a Spring {@code @Configuration}).
+ * In-memory {@link KeyRepository} enforcing globally unique {@code kid}s across
+ * all algorithms, while supporting multiple {@link KeyStatus#ACTIVE} keys per
+ * algorithm and at most one {@code primary} write key per algorithm.
  *
- * <p>Each registered algorithm MUST have at least one key and a primary
- * {@code kid} that resolves to one of its registered keys. Algorithms without
- * keys (e.g. {@code noop}) do not live in this repository.
+ * <p>Keys with {@link KeyStatus#DISABLED} cannot be {@code primary} and are
+ * rejected by {@link #getKey(String)}.
  */
 public final class InMemoryKeyRepository implements KeyRepository {
 
-    private final Map<String, Map<String, KeyEntry>> byAlgThenKid;
+    private final Map<String, KeyEntry> byKid;
     private final Map<String, KeyEntry> primaryByAlg;
 
-    private InMemoryKeyRepository(Map<String, Map<String, KeyEntry>> byAlgThenKid,
+    public InMemoryKeyRepository(@Nullable Collection<KeyEntry> initialEntries) {
+        Builder builder = builder();
+        if (!CollectionUtils.isEmpty(initialEntries)) {
+            for (KeyEntry entry : initialEntries) {
+                builder.addKey(entry);
+            }
+        }
+        InMemoryKeyRepository built = builder.buildForEntries();
+        this.byKid = built.byKid;
+        this.primaryByAlg = built.primaryByAlg;
+    }
+
+    private InMemoryKeyRepository(Map<String, KeyEntry> byKid,
                                   Map<String, KeyEntry> primaryByAlg) {
-        this.byAlgThenKid = byAlgThenKid;
+        this.byKid = byKid;
         this.primaryByAlg = primaryByAlg;
     }
 
@@ -53,104 +65,147 @@ public final class InMemoryKeyRepository implements KeyRepository {
         Assert.hasText(alg, "alg must not be blank");
         KeyEntry primary = this.primaryByAlg.get(normalize(alg));
         if (primary == null) {
-            throw new IllegalStateException("No keys registered for algorithm '" + alg + "'");
+            throw new IllegalStateException("No primary key registered for algorithm '" + alg + "'");
         }
         return primary;
     }
 
     @Override
-    public KeyEntry getKey(String alg, String kid) {
-        Assert.hasText(alg, "alg must not be blank");
+    public KeyEntry getKey(String kid) {
         Assert.hasText(kid, "kid must not be blank");
-        Map<String, KeyEntry> keys = this.byAlgThenKid.get(normalize(alg));
-        if (keys == null) {
-            throw new IllegalStateException("No keys registered for algorithm '" + alg + "'");
-        }
-        KeyEntry entry = keys.get(kid);
+        KeyEntry entry = this.byKid.get(kid);
         if (entry == null) {
-            throw new IllegalStateException("No key registered for algorithm '"
-                    + alg + "' with kid '" + kid + "'");
+            throw new IllegalStateException("No key registered with kid '" + kid + "'");
+        }
+        if (entry.status() != KeyStatus.ACTIVE) {
+            throw new IllegalStateException("Key '" + kid + "' (algorithm '"
+                    + entry.alg() + "') is " + entry.status());
         }
         return entry;
     }
 
-    @Override
-    public boolean supports(@Nullable String alg) {
-        if (alg == null || alg.isEmpty()) {
-            return false;
-        }
-        return this.byAlgThenKid.containsKey(normalize(alg));
-    }
-
-    @Override
-    public Set<String> algorithms() {
-        return Collections.unmodifiableSet(new LinkedHashSet<>(this.byAlgThenKid.keySet()));
-    }
-
     private static String normalize(String alg) {
-        return alg.toUpperCase();
+        return alg.toUpperCase(Locale.ROOT);
     }
 
     /** Builder for {@link InMemoryKeyRepository}. */
     public static final class Builder {
 
-        private final Map<String, Map<String, KeyEntry>> byAlgThenKid = new LinkedHashMap<>();
+        private record RawSpec(String alg, String kid, byte[] material, KeyStatus status, boolean explicitPrimary) {
+        }
+
+        private final Map<String, RawSpec> byKid = new LinkedHashMap<>();
         private final Map<String, String> primaryKidByAlg = new LinkedHashMap<>();
 
         private Builder() {
         }
 
         /**
-         * Records the primary {@code kid} for {@code alg}. Can be called before
-         * or after {@link #addKey(String, String, byte[])}; the final value is
-         * validated by {@link #build()}.
+         * Designates {@code kid} as the primary key for {@code alg}. Can be
+         * called before or after {@link #addKey(String, String, byte[])};
+         * validated at {@link #build()} time.
          */
         public Builder primaryKid(String alg, String kid) {
             Assert.hasText(alg, "alg must not be blank");
             Assert.hasText(kid, "primaryKid must not be blank");
-            this.primaryKidByAlg.put(normalize(alg), kid);
+            String canonicalAlg = normalize(alg);
+            String existingPrimary = this.primaryKidByAlg.get(canonicalAlg);
+            if (existingPrimary != null && !existingPrimary.equals(kid)) {
+                throw new PrimaryKeyAlreadyExistsException(canonicalAlg, existingPrimary);
+            }
+            this.primaryKidByAlg.put(canonicalAlg, kid);
             return this;
         }
 
-        /** Registers a single {@code (alg, kid)} key. Duplicate keys fail fast. */
+        /** Registers a pre-built {@link KeyEntry} preserving its {@code status} and {@code primary} flag. */
+        public Builder addKey(KeyEntry entry) {
+            Objects.requireNonNull(entry, "entry must not be null");
+            return addKey(entry.alg(), entry.kid(), entry.material(), entry.status(), entry.primary());
+        }
+
+        /** Registers an {@link KeyStatus#ACTIVE} key whose primary status is governed by {@link #primaryKid}. */
         public Builder addKey(String alg, String kid, byte[] material) {
+            return addKey(alg, kid, material, KeyStatus.ACTIVE, false);
+        }
+
+        /** Registers a key with explicit {@link KeyStatus} and {@code primary} flag. */
+        public Builder addKey(String alg, String kid, byte[] material, KeyStatus status, boolean primary) {
             Assert.hasText(alg, "alg must not be blank");
             Assert.hasText(kid, "kid must not be blank");
             Assert.notNull(material, "material must not be null");
-            String canonicalAlg = normalize(alg);
-            Map<String, KeyEntry> keys = this.byAlgThenKid.computeIfAbsent(canonicalAlg,
-                    ignored -> new LinkedHashMap<>());
-            if (keys.containsKey(kid)) {
-                throw new IllegalStateException("Duplicate key registration for alg '"
-                        + alg + "', kid '" + kid + "'");
+            if (material.length == 0) {
+                throw new IllegalArgumentException("material must not be empty");
             }
-            keys.put(kid, new KeyEntry(canonicalAlg, kid, material));
+            Objects.requireNonNull(status, "status must not be null");
+            if (primary && status != KeyStatus.ACTIVE) {
+                throw new IllegalArgumentException("A primary key must have ACTIVE status, got " + status);
+            }
+            String canonicalAlg = normalize(alg);
+            RawSpec existing = this.byKid.get(kid);
+            if (existing != null) {
+                throw new KeyAlreadyExistsException(kid, existing.alg());
+            }
+            this.byKid.put(kid, new RawSpec(canonicalAlg, kid, material, status, primary));
+            if (primary) {
+                primaryKid(canonicalAlg, kid);
+            }
             return this;
         }
 
         public InMemoryKeyRepository build() {
-            Map<String, Map<String, KeyEntry>> frozenAlg = new LinkedHashMap<>();
-            Map<String, KeyEntry> primaryByAlg = new LinkedHashMap<>();
-            for (Map.Entry<String, Map<String, KeyEntry>> e : this.byAlgThenKid.entrySet()) {
-                String alg = e.getKey();
-                Map<String, KeyEntry> keys = e.getValue();
-                if (keys.isEmpty()) {
-                    throw new IllegalStateException("Algorithm '" + alg + "' has no keys");
-                }
-                String primaryKid = this.primaryKidByAlg.get(alg);
-                if (primaryKid == null || primaryKid.isEmpty()) {
-                    throw new IllegalStateException("Algorithm '" + alg + "' is missing primaryKid");
-                }
-                KeyEntry primary = keys.get(primaryKid);
-                if (primary == null) {
+            return buildInternal(true);
+        }
+
+        private InMemoryKeyRepository buildForEntries() {
+            return buildInternal(false);
+        }
+
+        private InMemoryKeyRepository buildInternal(boolean requirePrimaryPerAlg) {
+            for (Map.Entry<String, String> pe : this.primaryKidByAlg.entrySet()) {
+                String alg = pe.getKey();
+                String primaryKid = pe.getValue();
+                RawSpec spec = this.byKid.get(primaryKid);
+                if (spec == null || !spec.alg().equals(alg)) {
                     throw new IllegalStateException("Algorithm '" + alg + "' primaryKid '"
-                            + primaryKid + "' does not match any registered kid; known kids: "
-                            + keys.keySet());
+                            + primaryKid + "' does not match any registered key for that algorithm");
                 }
-                frozenAlg.put(alg, Map.copyOf(keys));
-                primaryByAlg.put(alg, primary);
             }
-            return new InMemoryKeyRepository(Map.copyOf(frozenAlg), Map.copyOf(primaryByAlg));
+
+            Map<String, KeyEntry> resolvedByKid = new LinkedHashMap<>();
+            Map<String, KeyEntry> primaryByAlg = new LinkedHashMap<>();
+            Map<String, Boolean> seenAlgorithms = new LinkedHashMap<>();
+
+            for (RawSpec spec : this.byKid.values()) {
+                String alg = spec.alg();
+                String kid = spec.kid();
+                seenAlgorithms.put(alg, Boolean.TRUE);
+                String algPrimaryKid = this.primaryKidByAlg.get(alg);
+                boolean isPrimary = kid.equals(algPrimaryKid) || spec.explicitPrimary();
+                if (isPrimary && spec.status() != KeyStatus.ACTIVE) {
+                    throw new IllegalStateException("Algorithm '" + alg + "' primaryKid '"
+                            + kid + "' must have ACTIVE status, got " + spec.status());
+                }
+                KeyEntry entry = new KeyEntry(alg, kid, spec.material(), spec.status(), isPrimary);
+                resolvedByKid.put(kid, entry);
+                if (isPrimary) {
+                    KeyEntry prev = primaryByAlg.put(alg, entry);
+                    if (prev != null) {
+                        throw new PrimaryKeyAlreadyExistsException(alg, prev.kid());
+                    }
+                }
+            }
+
+            if (requirePrimaryPerAlg) {
+                for (String alg : seenAlgorithms.keySet()) {
+                    if (!primaryByAlg.containsKey(alg)) {
+                        throw new IllegalStateException("Algorithm '" + alg + "' is missing primaryKid");
+                    }
+                }
+            }
+
+            return new InMemoryKeyRepository(
+                    Map.copyOf(resolvedByKid),
+                    Map.copyOf(primaryByAlg));
         }
     }
 }

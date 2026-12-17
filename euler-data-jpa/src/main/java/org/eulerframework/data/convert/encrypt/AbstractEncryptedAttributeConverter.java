@@ -29,7 +29,7 @@ import org.springframework.util.Assert;
  * dispatch are fully handled by the injected {@link DataCipher}.
  * <p>
  * The {@link DataCipher} bean consumed here is wired uniformly for the whole
- * persistence layer by the {@code euler.data.jpa.encryption} auto-configuration,
+ * persistence layer by the {@code euler.security.crypto} auto-configuration,
  * so every subclass of this converter shares the same key-rotation and
  * algorithm-fallback semantics regardless of which entity attribute it encrypts.
  *

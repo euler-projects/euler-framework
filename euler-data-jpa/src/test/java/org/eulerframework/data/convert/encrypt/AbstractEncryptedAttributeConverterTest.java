@@ -15,9 +15,9 @@
  */
 package org.eulerframework.data.convert.encrypt;
 
-import org.eulerframework.security.crypto.AesGcmDataCipher;
 import org.eulerframework.security.crypto.DataCipher;
 import org.eulerframework.security.crypto.InMemoryKeyRepository;
+import org.eulerframework.security.crypto.JweDataCipher;
 import org.eulerframework.security.crypto.KeyMaterialLoader;
 import org.junit.jupiter.api.Test;
 
@@ -44,9 +44,9 @@ class AbstractEncryptedAttributeConverterTest {
 
     @Test
     void handlesNullOutsideDataCipherAndRoundTripsNonNullValues() {
-        DataCipher cipher = new AesGcmDataCipher(InMemoryKeyRepository.builder()
-                .addKey(AesGcmDataCipher.ALGORITHM, "k1", KeyMaterialLoader.generateKey())
-                .primaryKid(AesGcmDataCipher.ALGORITHM, "k1")
+        DataCipher cipher = new JweDataCipher(InMemoryKeyRepository.builder()
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyMaterialLoader.generateKey())
+                .primaryKid(JweDataCipher.DEFAULT_ALGORITHM, "k1")
                 .build());
         StringEncryptedConverter converter = new StringEncryptedConverter(cipher);
 

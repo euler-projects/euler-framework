@@ -15,39 +15,48 @@
  */
 package org.eulerframework.security.crypto;
 
-import org.jspecify.annotations.Nullable;
-
-import java.util.Set;
+import org.springframework.util.Assert;
 
 /**
- * Lookup API for data-encryption keys, organized by algorithm identifier
- * and key identifier ({@code kid}).
+ * Lookup API for data-encryption keys.
  *
- * <p>Each algorithm has exactly one <em>primary</em> key used for writes;
- * any non-primary keys are kept around only to allow historical ciphertexts
- * to be decrypted. Algorithms that do not use keys at all (e.g. {@code
- * noop}) are not registered here — they are wired directly into
- * {@link DelegatingDataCipher}.
+ * <p>Key identifiers ({@code kid}) are globally unique across all algorithms,
+ * while {@code primary} designation is scoped per algorithm: each algorithm may
+ * designate at most one {@link KeyStatus#ACTIVE} key as {@code primary} for new
+ * writes, and all {@link KeyStatus#ACTIVE} keys remain eligible to decrypt
+ * ciphertexts stamped with their {@code kid}. Algorithms that do not use keys
+ * at all (e.g. {@code noop}) are not registered here — they are wired directly
+ * into {@link DelegatingDataCipher}.
  */
 public interface KeyRepository {
 
     /**
-     * Returns the primary key for {@code alg} — the one that new ciphertexts
-     * should be encrypted under. Throws {@link IllegalStateException} when
-     * {@code alg} is not registered.
+     * Returns the primary {@link KeyStatus#ACTIVE} key for {@code alg} — the
+     * one that new ciphertexts under {@code alg} should be encrypted with.
+     * Throws {@link IllegalStateException} when no primary key is registered
+     * for {@code alg}.
      */
     KeyEntry getPrimaryKey(String alg);
 
     /**
-     * Returns the key identified by {@code (alg, kid)}. Throws
-     * {@link IllegalStateException} when no such key is registered — callers
-     * should treat this as a data-integrity error.
+     * Returns the {@link KeyStatus#ACTIVE} key identified by its globally
+     * unique {@code kid}. Throws {@link IllegalStateException} when no such key
+     * is registered or when the key is {@link KeyStatus#DISABLED}.
      */
-    KeyEntry getKey(String alg, String kid);
+    KeyEntry getKey(String kid);
 
-    /** {@code true} if at least one key is registered under {@code alg}. */
-    boolean supports(@Nullable String alg);
-
-    /** All algorithm identifiers known to this repository. */
-    Set<String> algorithms();
+    /**
+     * Returns the {@link KeyStatus#ACTIVE} key identified by {@code kid} and
+     * verifies that its algorithm matches {@code expectedAlg}
+     * (case-insensitively), preventing cross-algorithm key confusion.
+     */
+    default KeyEntry getKey(String expectedAlg, String kid) {
+        Assert.hasText(expectedAlg, "expectedAlg must not be blank");
+        KeyEntry entry = getKey(kid);
+        if (!entry.alg().equalsIgnoreCase(expectedAlg)) {
+            throw new IllegalStateException("Key '" + kid + "' belongs to algorithm '"
+                    + entry.alg() + "', expected '" + expectedAlg + "'");
+        }
+        return entry;
+    }
 }
