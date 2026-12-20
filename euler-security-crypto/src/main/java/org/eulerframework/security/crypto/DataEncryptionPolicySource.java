@@ -13,7 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@NullMarked
-package org.eulerframework.security.crypto.jdbc;
+package org.eulerframework.security.crypto;
 
-import org.jspecify.annotations.NullMarked;
+/**
+ * Runtime lookup contract supplying the current {@link DataEncryptionSpec} to
+ * {@link DelegatingDataCipher}.
+ */
+@FunctionalInterface
+public interface DataEncryptionPolicySource {
+
+    /**
+     * Returns the current {@link DataEncryptionSpec} governing new writes.
+     */
+    DataEncryptionSpec getPolicy();
+}

@@ -13,16 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.setting;
 
 /**
- * Thrown when attempting to create or seed a {@code primary=true} key for an
- * algorithm that already has a primary key in the store.
+ * Pluggable serialization strategy converting typed setting values to and from
+ * the raw {@link String} representation stored in {@link SettingStore}.
  */
-public class PrimaryKeyAlreadyExistsException extends IllegalStateException {
+public interface SettingSerializer {
 
-    public PrimaryKeyAlreadyExistsException(String alg, String existingPrimaryKid) {
-        super("Primary key already exists for algorithm '" + alg
-                + "' (existing kid: '" + existingPrimaryKid + "')");
-    }
+    /**
+     * Serializes a non-null setting object (scalar, record, or POJO) into its
+     * raw string representation.
+     */
+    String serialize(Object value);
+
+    /**
+     * Deserializes {@code rawValue} into an instance of {@code type}.
+     */
+    <T> T deserialize(String rawValue, Class<T> type);
 }

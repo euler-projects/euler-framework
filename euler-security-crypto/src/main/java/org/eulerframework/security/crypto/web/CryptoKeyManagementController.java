@@ -23,7 +23,6 @@ import org.eulerframework.security.crypto.KeyAlreadyExistsException;
 import org.eulerframework.security.crypto.KeyManageService;
 import org.eulerframework.security.crypto.KeyNotFoundException;
 import org.eulerframework.security.crypto.KeyStatus;
-import org.eulerframework.security.crypto.PrimaryKeyAlreadyExistsException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,16 +44,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Default administrative REST controller for managing persistent
- * data-encryption keys via {@link KeyManageService}.
+ * Default administrative REST controller for managing persistent cryptographic
+ * keys via {@link KeyManageService}.
  *
  * <p>Request and response bodies use the pure-POJO service DTO
  * {@link CryptoKey} ({@link DefaultCryptoKey} on inbound {@code @RequestBody}
  * bindings), deliberately keeping internal {@code KeyEntry} snapshots and raw
  * key material out of the web layer. Because {@link KeyManageService} does not
  * accept {@code createKey(CryptoKey)}, {@code POST} delegates to
- * {@link KeyManageService#generateKey(String, String, boolean)} so key bytes
- * are minted strictly server-side.
+ * {@link KeyManageService#generateKey(String, String)} so key bytes are minted
+ * strictly server-side.
  *
  * <p>Intentionally free of Spring Security annotations so {@code euler-security-crypto}
  * imposes no {@code spring-security-core} dependency; authentication and
@@ -68,10 +67,10 @@ import java.util.Objects;
  *   <li>{@code GET} ({@code ?alg=}) &mdash; list managed keys as {@link CryptoKey}</li>
  *   <li>{@code GET /{kid}} &mdash; fetch a single key by globally unique {@code kid} as {@link CryptoKey}</li>
  *   <li>{@code POST} &mdash; generate and persist a new {@code ACTIVE} key on the server</li>
- *   <li>{@code PUT /{kid}} &mdash; full-overwrite mutable key state ({@code status} and {@code primary})</li>
- *   <li>{@code PATCH /{kid}} &mdash; partially update mutable key state ({@code status} and/or {@code primary})</li>
- *   <li>{@code DELETE /{kid}} &mdash; delete a non-primary key</li>
- *   <li>{@code POST /rewrap} &mdash; explicitly re-wrap persisted DEKs under the current primary KEK</li>
+ *   <li>{@code PUT /{kid}} &mdash; full-overwrite mutable key state ({@code status})</li>
+ *   <li>{@code PATCH /{kid}} &mdash; partially update mutable key state ({@code status})</li>
+ *   <li>{@code DELETE /{kid}} &mdash; delete a key not currently bound to an active consumer</li>
+ *   <li>{@code POST /rewrap} &mdash; explicitly re-wrap persisted keys under the current active KEK</li>
  * </ul>
  */
 @RestController
@@ -123,12 +122,11 @@ public class CryptoKeyManagementController {
                 ? Objects.requireNonNull(request.getAlg())
                 : JweDataCipher.DEFAULT_ALGORITHM;
         String kid = request != null ? request.getKid() : null;
-        boolean primary = request != null && Boolean.TRUE.equals(request.getPrimary());
         try {
-            CryptoKey created = this.keyManageService.generateKey(alg, kid, primary);
+            CryptoKey created = this.keyManageService.generateKey(alg, kid);
             return ResponseEntity.status(HttpStatus.CREATED).body(created);
         }
-        catch (KeyAlreadyExistsException | PrimaryKeyAlreadyExistsException ex) {
+        catch (KeyAlreadyExistsException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ex.getMessage(), ex);
         }
         catch (IllegalArgumentException ex) {
@@ -203,7 +201,7 @@ public class CryptoKeyManagementController {
 
     @PostMapping("/rewrap")
     public CryptoKeyRewrapView rewrapKeys() {
-        int rewrappedCount = this.keyManageService.rewrapKeys();
-        return new CryptoKeyRewrapView(rewrappedCount);
+        int rewrapped = this.keyManageService.rewrapKeys();
+        return new CryptoKeyRewrapView(rewrapped);
     }
 }

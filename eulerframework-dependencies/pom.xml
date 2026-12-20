@@ -32,6 +32,12 @@
 
             <dependency>
                 <groupId>org.eulerframework</groupId>
+                <artifactId>euler-setting</artifactId>
+                <version>${revision}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.eulerframework</groupId>
                 <artifactId>euler-web-core</artifactId>
                 <version>${revision}</version>
             </dependency>

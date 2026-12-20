@@ -44,10 +44,11 @@ class AbstractEncryptedAttributeConverterTest {
 
     @Test
     void handlesNullOutsideDataCipherAndRoundTripsNonNullValues() {
-        DataCipher cipher = new JweDataCipher(InMemoryKeyRepository.builder()
-                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyMaterialLoader.generateKey())
-                .primaryKid(JweDataCipher.DEFAULT_ALGORITHM, "k1")
-                .build());
+        DataCipher cipher = new JweDataCipher(
+                InMemoryKeyRepository.builder()
+                        .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyMaterialLoader.generateKey())
+                        .build(),
+                "k1");
         StringEncryptedConverter converter = new StringEncryptedConverter(cipher);
 
         assertThat(converter.convertToDatabaseColumn(null)).isNull();

@@ -23,6 +23,7 @@ import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.DirectDecrypter;
 import com.nimbusds.jose.crypto.DirectEncrypter;
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -30,16 +31,21 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
- * Standard RFC 7516 JWE Compact Serialization implementation of {@link DataCipher}
- * using RFC 7518 §4.5 Direct Encryption ({@code "alg": "dir"}) with a symmetric
- * JWA {@link EncryptionMethod} (default {@link EncryptionMethod#A256GCM} /
- * {@code "A256GCM"}).
+ * Standard RFC 7516 JWE Compact Serialization implementation of
+ * {@link KeyedDataCipher} using RFC 7518 §4.5 Direct Encryption
+ * ({@code "alg": "dir"}) with a symmetric JWA {@link EncryptionMethod}
+ * (default {@link EncryptionMethod#A256GCM} / {@code "A256GCM"}).
  *
- * <p>Each {@link #encrypt(String)} call resolves the current primary key for
- * {@link #encryptionMethod()} from {@link KeyRepository#getPrimaryKey(String)}
- * and produces a 5-part dot-separated JWE Compact string:
+ * <p>Decoupled from key-level {@code primary} flags: callers either invoke
+ * {@link #encrypt(String, String)} with an explicit {@code kid} (used by
+ * {@link DelegatingDataCipher}) or construct a standalone instance with a
+ * fixed {@code encryptionKid} / dynamic {@link Supplier} for dedicated
+ * business scenarios.
+ *
+ * <p>Produces a 5-part dot-separated JWE Compact string:
  * <pre>{@code
  * BASE64URL(UTF8({"alg":"dir","enc":"A256GCM","kid":"<kid>"}))
  *   ..BASE64URL(IV).BASE64URL(Ciphertext).BASE64URL(AuthTag)
@@ -47,7 +53,7 @@ import java.util.Objects;
  * Per RFC 7516 §5.1, the Base64URL-encoded JWE Protected Header is authenticated
  * as AEAD Additional Authenticated Data (AAD), preventing header tampering.
  */
-public final class JweDataCipher implements DataCipher {
+public final class JweDataCipher implements KeyedDataCipher {
 
     /** Default JWA content encryption algorithm ({@code "A256GCM"}). */
     public static final String DEFAULT_ALGORITHM = EncryptionMethod.A256GCM.getName();
@@ -65,20 +71,57 @@ public final class JweDataCipher implements DataCipher {
     private final EncryptionMethod encryptionMethod;
     private final int expectedKeyLengthBytes;
     private final KeyRepository keys;
+    private final @Nullable Supplier<String> encryptionKidSupplier;
 
     /**
-     * Construct a {@code JweDataCipher} using {@link EncryptionMethod#A256GCM}.
+     * Construct a {@code JweDataCipher} using {@link EncryptionMethod#A256GCM}
+     * without a bound default {@code encryptionKid} (intended for registration
+     * inside {@link DelegatingDataCipher}, which invokes
+     * {@link #encrypt(String, String)}).
      */
     public JweDataCipher(KeyRepository keys) {
-        this(EncryptionMethod.A256GCM, keys);
+        this(EncryptionMethod.A256GCM, keys, (Supplier<String>) null);
     }
 
     /**
-     * Construct a {@code JweDataCipher} for the given JWA {@link EncryptionMethod}.
+     * Construct a {@code JweDataCipher} for the given JWA
+     * {@link EncryptionMethod} without a bound default {@code encryptionKid}
+     * (intended for registration inside {@link DelegatingDataCipher}).
      */
     public JweDataCipher(EncryptionMethod encryptionMethod, KeyRepository keys) {
+        this(encryptionMethod, keys, (Supplier<String>) null);
+    }
+
+    /**
+     * Construct a standalone {@code JweDataCipher} using
+     * {@link EncryptionMethod#A256GCM} bound to a fixed {@code encryptionKid}
+     * for {@link #encrypt(String)}.
+     */
+    public JweDataCipher(KeyRepository keys, String encryptionKid) {
+        this(EncryptionMethod.A256GCM, keys, encryptionKid);
+    }
+
+    /**
+     * Construct a standalone {@code JweDataCipher} for the given JWA
+     * {@link EncryptionMethod} bound to a fixed {@code encryptionKid} for
+     * {@link #encrypt(String)}.
+     */
+    public JweDataCipher(EncryptionMethod encryptionMethod, KeyRepository keys, String encryptionKid) {
+        this(encryptionMethod, keys, () -> encryptionKid);
+        Assert.hasText(encryptionKid, "encryptionKid must not be blank");
+    }
+
+    /**
+     * Construct a {@code JweDataCipher} for the given JWA
+     * {@link EncryptionMethod} with an optional dynamic {@code encryptionKidSupplier}
+     * consulted by {@link #encrypt(String)}.
+     */
+    public JweDataCipher(EncryptionMethod encryptionMethod,
+                         KeyRepository keys,
+                         @Nullable Supplier<String> encryptionKidSupplier) {
         this.encryptionMethod = Objects.requireNonNull(encryptionMethod, "encryptionMethod must not be null");
         this.keys = Objects.requireNonNull(keys, "keys must not be null");
+        this.encryptionKidSupplier = encryptionKidSupplier;
         if (!DirectEncrypter.SUPPORTED_ENCRYPTION_METHODS.contains(encryptionMethod)
                 || encryptionMethod.cekBitLength() <= 0) {
             throw new IllegalArgumentException("Unsupported JWE direct encryption method: " + encryptionMethod);
@@ -93,7 +136,20 @@ public final class JweDataCipher implements DataCipher {
     @Override
     public String encrypt(String plaintext) {
         Assert.notNull(plaintext, "plaintext must not be null");
-        KeyEntry entry = this.keys.getPrimaryKey(this.encryptionMethod.getName());
+        if (this.encryptionKidSupplier == null) {
+            throw new IllegalStateException("JweDataCipher (" + this.encryptionMethod.getName()
+                    + ") has no default encryptionKid configured; supply an encryptionKid or call encrypt(plaintext, kid)");
+        }
+        String kid = this.encryptionKidSupplier.get();
+        Assert.hasText(kid, "Resolved encryptionKid must not be blank");
+        return encrypt(plaintext, kid);
+    }
+
+    @Override
+    public String encrypt(String plaintext, String kid) {
+        Assert.notNull(plaintext, "plaintext must not be null");
+        Assert.hasText(kid, "kid must not be blank");
+        KeyEntry entry = this.keys.getKey(this.encryptionMethod.getName(), kid);
         assertKeyLength(entry);
 
         JWEHeader header = new JWEHeader.Builder(JWEAlgorithm.DIR, this.encryptionMethod)

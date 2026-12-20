@@ -33,13 +33,14 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Standard RFC 7517 §7 ("Encrypted JWK") + RFC 7516 JWE implementation of
+ * Standard RFC 7517 §7 <em>Encrypted JWK</em> implementation of
  * {@link KeyProtector}.
  *
- * <p>Represents each Data Encryption Key (DEK) as a standard RFC 7517 symmetric
- * JWK ({@link OctetSequenceKey}: {@code {"kty":"oct","alg":"<ALG>","kid":"<kid>","k":"..."}})
- * and encrypts that JWK JSON inside a JWE Compact Serialization envelope under
- * a 256-bit Master Key (KEK):
+ * <p>Wraps each symmetric key as an RFC 7517 {@link OctetSequenceKey} JSON
+ * document encrypted inside an RFC 7516 JWE Compact Serialization envelope
+ * ({@code "alg": "dir"}, {@code "enc": "A256GCM"}, {@code "cty": "jwk+json"})
+ * using the designated 32-byte Master Key (KEK) identified by
+ * {@code wrappingMasterKid}:
  * <pre>{@code
  * Header:  {"alg":"dir","enc":"A256GCM","kid":"<masterKid>","cty":"jwk+json"}
  * Payload: {"kty":"oct","alg":"A256GCM","kid":"<dekKid>","k":"<base64url(key)>"}
@@ -47,7 +48,7 @@ import java.util.Objects;
  *
  * <p>The outer JWE Protected Header remains 100% pure standard JOSE parameters
  * (zero custom header claims), while the AEAD-authenticated inner JWK binds
- * {@code (alg, kid)} so wrapped DEK rows cannot be transplanted across key
+ * {@code (alg, kid)} so wrapped key rows cannot be transplanted across key
  * identifiers or algorithms in persistent storage.
  */
 public final class JweKeyProtector implements KeyProtector {
@@ -60,6 +61,7 @@ public final class JweKeyProtector implements KeyProtector {
     private static final int KEY_LENGTH_BYTES = 32;
 
     private final KeyRepository masterKeys;
+    private final String wrappingMasterKid;
 
     /**
      * Convenience constructor for a single 32-byte master key identified as
@@ -74,16 +76,25 @@ public final class JweKeyProtector implements KeyProtector {
      * {@code masterKid}.
      */
     public JweKeyProtector(String masterKid, byte[] masterKeyMaterial) {
-        this(buildSingleMasterKeyRepository(masterKid, masterKeyMaterial));
+        this(buildSingleMasterKeyRepository(masterKid, masterKeyMaterial), masterKid);
     }
 
     /**
      * Full constructor accepting a {@link KeyRepository} of master keys
-     * (registered under {@link #MASTER_KEY_ALGORITHM} / {@code "A256GCM"}),
-     * enabling multi-KEK rotation.
+     * (registered under {@link #MASTER_KEY_ALGORITHM} / {@code "A256GCM"}) and
+     * the {@code wrappingMasterKid} used for new {@link #wrap} / {@link #rewrap}
+     * operations, enabling multi-KEK rotation without coupling
+     * {@link KeyRepository} to a {@code primary} flag.
      */
-    public JweKeyProtector(KeyRepository masterKeys) {
+    public JweKeyProtector(KeyRepository masterKeys, String wrappingMasterKid) {
         this.masterKeys = Objects.requireNonNull(masterKeys, "masterKeys must not be null");
+        Assert.hasText(wrappingMasterKid, "wrappingMasterKid must not be blank");
+        this.wrappingMasterKid = wrappingMasterKid;
+        assertMasterKeyLength(masterKeys.getKey(MASTER_KEY_ALGORITHM, wrappingMasterKid));
+    }
+
+    public String wrappingMasterKid() {
+        return this.wrappingMasterKid;
     }
 
     @Override
@@ -95,7 +106,7 @@ public final class JweKeyProtector implements KeyProtector {
             throw new IllegalArgumentException("material must not be empty");
         }
 
-        KeyEntry master = this.masterKeys.getPrimaryKey(MASTER_KEY_ALGORITHM);
+        KeyEntry master = this.masterKeys.getKey(MASTER_KEY_ALGORITHM, this.wrappingMasterKid);
         assertMasterKeyLength(master);
 
         String canonicalDekAlg = alg.toUpperCase(Locale.ROOT);
@@ -114,7 +125,7 @@ public final class JweKeyProtector implements KeyProtector {
             jweObject.encrypt(new DirectEncrypter(master.material()));
         }
         catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to wrap DEK (alg=" + canonicalDekAlg + ", kid=" + kid
+            throw new IllegalStateException("Failed to wrap key (alg=" + canonicalDekAlg + ", kid=" + kid
                     + ") with master kid=" + master.kid(), ex);
         }
         return jweObject.serialize();
@@ -137,16 +148,16 @@ public final class JweKeyProtector implements KeyProtector {
         JWEHeader header = jweObject.getHeader();
         if (!JWEAlgorithm.DIR.equals(header.getAlgorithm())
                 || !ENCRYPTION_METHOD.equals(header.getEncryptionMethod())) {
-            throw new IllegalStateException("Unexpected JWE header on wrapped DEK: alg="
+            throw new IllegalStateException("Unexpected JWE header on wrapped key: alg="
                     + header.getAlgorithm() + ", enc=" + header.getEncryptionMethod());
         }
         if (!CONTENT_TYPE_JWK_JSON.equalsIgnoreCase(header.getContentType())) {
-            throw new IllegalStateException("Unexpected JWE cty on wrapped DEK: expected '"
+            throw new IllegalStateException("Unexpected JWE cty on wrapped key: expected '"
                     + CONTENT_TYPE_JWK_JSON + "', got '" + header.getContentType() + "'");
         }
         String masterKid = header.getKeyID();
         if (!StringUtils.hasText(masterKid)) {
-            throw new IllegalStateException("Wrapped DEK JWE header missing master 'kid'");
+            throw new IllegalStateException("Wrapped key JWE header missing master 'kid'");
         }
 
         String canonicalDekAlg = alg.toUpperCase(Locale.ROOT);
@@ -156,7 +167,7 @@ public final class JweKeyProtector implements KeyProtector {
             jweObject.decrypt(new DirectDecrypter(master.material()));
         }
         catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to unwrap DEK (alg=" + canonicalDekAlg + ", kid=" + kid
+            throw new IllegalStateException("Failed to unwrap key (alg=" + canonicalDekAlg + ", kid=" + kid
                     + ") with master kid=" + masterKid, ex);
         }
 
@@ -165,7 +176,7 @@ public final class JweKeyProtector implements KeyProtector {
             dekJwk = OctetSequenceKey.parse(jweObject.getPayload().toString());
         }
         catch (ParseException ex) {
-            throw new IllegalStateException("Decrypted DEK payload is not a valid RFC 7517 symmetric JWK (kid="
+            throw new IllegalStateException("Decrypted key payload is not a valid RFC 7517 symmetric JWK (kid="
                     + kid + ")", ex);
         }
 
@@ -173,14 +184,14 @@ public final class JweKeyProtector implements KeyProtector {
         if (jwkAlg == null
                 || !canonicalDekAlg.equalsIgnoreCase(jwkAlg.getName())
                 || !kid.equals(dekJwk.getKeyID())) {
-            throw new IllegalStateException("Failed to unwrap DEK: Encrypted JWK metadata mismatch "
+            throw new IllegalStateException("Failed to unwrap key: Encrypted JWK metadata mismatch "
                     + "(expected alg=" + canonicalDekAlg + ", kid=" + kid
                     + "; actual alg=" + jwkAlg + ", kid=" + dekJwk.getKeyID() + ")");
         }
 
         byte[] unwrapped = dekJwk.toByteArray();
         if (unwrapped.length == 0) {
-            throw new IllegalStateException("Unwrapped DEK JWK material is empty (kid=" + kid + ")");
+            throw new IllegalStateException("Unwrapped key JWK material is empty (kid=" + kid + ")");
         }
         return unwrapped;
     }
@@ -195,11 +206,11 @@ public final class JweKeyProtector implements KeyProtector {
         catch (ParseException ex) {
             throw new IllegalArgumentException("Malformed Encrypted JWK envelope", ex);
         }
-        KeyEntry primaryMaster = this.masterKeys.getPrimaryKey(MASTER_KEY_ALGORITHM);
+        KeyEntry activeMaster = this.masterKeys.getKey(MASTER_KEY_ALGORITHM, this.wrappingMasterKid);
         return !JWEAlgorithm.DIR.equals(header.getAlgorithm())
                 || !ENCRYPTION_METHOD.equals(header.getEncryptionMethod())
                 || !CONTENT_TYPE_JWK_JSON.equalsIgnoreCase(header.getContentType())
-                || !primaryMaster.kid().equals(header.getKeyID());
+                || !activeMaster.kid().equals(header.getKeyID());
     }
 
     private static void assertMasterKeyLength(KeyEntry master) {
@@ -219,7 +230,6 @@ public final class JweKeyProtector implements KeyProtector {
         }
         return InMemoryKeyRepository.builder()
                 .addKey(MASTER_KEY_ALGORITHM, masterKid, material)
-                .primaryKid(MASTER_KEY_ALGORITHM, masterKid)
                 .build();
     }
 }

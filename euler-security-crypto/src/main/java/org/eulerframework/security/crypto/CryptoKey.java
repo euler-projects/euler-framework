@@ -18,8 +18,8 @@ package org.eulerframework.security.crypto;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Service-layer and web-facing DTO representation of a managed data-encryption
- * key (DEK), deliberately separated from the internal runtime {@link KeyEntry}
+ * Service-layer and web-facing DTO representation of a managed cryptographic
+ * key, deliberately separated from the internal runtime {@link KeyEntry}
  * snapshot so raw secret {@code byte[]} key material never crosses management
  * or HTTP boundaries.
  *
@@ -38,8 +38,7 @@ public interface CryptoKey {
     @Nullable String getKid();
 
     /**
-     * Returns the canonical JWA content encryption algorithm identifier
-     * (for example {@code "A256GCM"}).
+     * Returns the canonical JWA algorithm identifier (for example {@code "A256GCM"}).
      *
      * @return the algorithm identifier, or {@code null} when unspecified
      */
@@ -52,18 +51,6 @@ public interface CryptoKey {
      * @return the key status, or {@code null} when unspecified
      */
     @Nullable KeyStatus getStatus();
-
-    /**
-     * Returns whether this key is designated as the primary encryption key for
-     * its {@link #getAlg() algorithm}.
-     *
-     * <p>A {@code null} value carries patch semantics ("field unspecified;
-     * leave the persisted value unchanged") on
-     * {@link KeyManageService#patchKey(CryptoKey)}.
-     *
-     * @return {@link Boolean#TRUE} / {@link Boolean#FALSE}, or {@code null} when unspecified
-     */
-    @Nullable Boolean getPrimary();
 
     /**
      * Hydrates this DTO's metadata from an immutable {@link KeyEntry} snapshot,

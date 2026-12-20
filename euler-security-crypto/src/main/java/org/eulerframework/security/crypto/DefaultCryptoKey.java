@@ -30,19 +30,16 @@ public class DefaultCryptoKey implements CryptoKey {
     private @Nullable String kid;
     private @Nullable String alg;
     private @Nullable KeyStatus status;
-    private @Nullable Boolean primary;
 
     public DefaultCryptoKey() {
     }
 
     public DefaultCryptoKey(@Nullable String alg,
                             @Nullable String kid,
-                            @Nullable KeyStatus status,
-                            @Nullable Boolean primary) {
+                            @Nullable KeyStatus status) {
         this.alg = alg;
         this.kid = kid;
         this.status = status;
-        this.primary = primary;
     }
 
     @Override
@@ -73,21 +70,11 @@ public class DefaultCryptoKey implements CryptoKey {
     }
 
     @Override
-    public @Nullable Boolean getPrimary() {
-        return this.primary;
-    }
-
-    public void setPrimary(@Nullable Boolean primary) {
-        this.primary = primary;
-    }
-
-    @Override
     public void reloadKeyEntry(KeyEntry keyEntry) {
         Assert.notNull(keyEntry, "keyEntry must not be null");
         this.kid = keyEntry.kid();
         this.alg = keyEntry.alg();
         this.status = keyEntry.status();
-        this.primary = keyEntry.primary();
     }
 
     @Override
@@ -100,13 +87,12 @@ public class DefaultCryptoKey implements CryptoKey {
         }
         return Objects.equals(this.kid, that.kid)
                 && Objects.equals(this.alg, that.alg)
-                && this.status == that.status
-                && Objects.equals(this.primary, that.primary);
+                && this.status == that.status;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.kid, this.alg, this.status, this.primary);
+        return Objects.hash(this.kid, this.alg, this.status);
     }
 
     @Override
@@ -114,7 +100,6 @@ public class DefaultCryptoKey implements CryptoKey {
         return "DefaultCryptoKey{kid='" + this.kid
                 + "', alg='" + this.alg
                 + "', status=" + this.status
-                + ", primary=" + this.primary
                 + '}';
     }
 }

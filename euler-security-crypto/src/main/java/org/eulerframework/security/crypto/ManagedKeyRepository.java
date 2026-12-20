@@ -34,32 +34,26 @@ import java.util.Objects;
 /**
  * {@link KeyRepository} bridge that adapts a lifecycle-aware
  * {@link KeyManageService} onto the runtime lookup contract consumed by
- * {@link DataCipher} implementations, backed by Guava {@link LoadingCache}
- * instances with {@code expireAfterWrite} TTL semantics.
+ * cryptographic components, backed by a Guava {@link LoadingCache} with
+ * {@code expireAfterWrite} TTL semantics.
  *
  * <h2>Caching behavior</h2>
  * <ul>
- *   <li><b>Primary write key per algorithm</b> ({@code alg -> KeyEntry}) and
- *       <b>key by globally unique ID</b> ({@code kid -> KeyEntry}) are cached
- *       independently via Guava {@link LoadingCache}, delegating to
- *       {@link KeyManageService#loadPrimaryKeyEntry(String)} and
- *       {@link KeyManageService#loadKeyEntryByKid(String)} respectively.</li>
+ *   <li>Keys are cached by globally unique {@code kid} ({@code kid -> KeyEntry}),
+ *       delegating to {@link KeyManageService#loadKeyEntryByKid(String)}.</li>
  *   <li>A brand-new {@code kid} minted on a peer node is naturally a cache miss
- *       in {@code keyByKidCache} and loads on demand without any manual reload
- *       hooks.</li>
- *   <li>{@code primary} promotions and {@link KeyStatus#DISABLED} transitions
- *       converge automatically across all nodes once {@code cacheTtl} elapses.</li>
+ *       and loads on demand without manual reload hooks.</li>
+ *   <li>{@link KeyStatus#DISABLED} transitions converge automatically across
+ *       all nodes once {@code cacheTtl} elapses.</li>
  * </ul>
  *
  * <h2>Bootstrap seeding ({@code insert-if-absent})</h2>
  * Initial {@link KeyEntry} seeds supplied at construction time are inserted
  * only when their {@code kid} is absent from the underlying
  * {@link KeyManageService}. Existing persisted keys with the same {@code alg}
- * and {@code kid} are skipped on restart so runtime rotations are preserved;
+ * and {@code kid} are skipped on restart so runtime mutations are preserved;
  * cross-algorithm {@code kid} collisions fail fast with
- * {@link KeyAlreadyExistsException}, and a newly introduced seed carrying
- * {@code primary=true} when that algorithm already holds a primary key fails
- * fast with {@link PrimaryKeyAlreadyExistsException}.
+ * {@link KeyAlreadyExistsException}.
  */
 public class ManagedKeyRepository implements KeyRepository {
 
@@ -69,7 +63,6 @@ public class ManagedKeyRepository implements KeyRepository {
     private static final Logger log = LoggerFactory.getLogger(ManagedKeyRepository.class);
 
     private final KeyManageService manageService;
-    private final LoadingCache<String, KeyEntry> primaryKeyCache;
     private final LoadingCache<String, KeyEntry> keyByKidCache;
 
     public ManagedKeyRepository(KeyManageService manageService) {
@@ -106,26 +99,6 @@ public class ManagedKeyRepository implements KeyRepository {
             seedInitialEntries(initialEntries);
         }
 
-        this.primaryKeyCache = CacheBuilder.newBuilder()
-                .expireAfterWrite(cacheTtl)
-                .maximumSize(maximumCacheSize)
-                .ticker(ticker)
-                .build(new CacheLoader<>() {
-                    @Override
-                    public KeyEntry load(String canonicalAlg) {
-                        KeyEntry primary = manageService.loadPrimaryKeyEntry(canonicalAlg);
-                        if (primary == null) {
-                            throw new IllegalStateException(
-                                    "No primary key registered for algorithm '" + canonicalAlg + "'");
-                        }
-                        if (primary.status() != KeyStatus.ACTIVE) {
-                            throw new IllegalStateException("Primary key '" + primary.kid()
-                                    + "' for algorithm '" + canonicalAlg + "' is " + primary.status());
-                        }
-                        return canonicalizeAlg(primary, canonicalAlg);
-                    }
-                });
-
         this.keyByKidCache = CacheBuilder.newBuilder()
                 .expireAfterWrite(cacheTtl)
                 .maximumSize(maximumCacheSize)
@@ -140,12 +113,6 @@ public class ManagedKeyRepository implements KeyRepository {
                         return canonicalizeAlg(entry, normalize(entry.alg()));
                     }
                 });
-    }
-
-    @Override
-    public KeyEntry getPrimaryKey(String alg) {
-        Assert.hasText(alg, "alg must not be blank");
-        return getUnchecked(this.primaryKeyCache, normalize(alg));
     }
 
     @Override
@@ -174,19 +141,11 @@ public class ManagedKeyRepository implements KeyRepository {
                 continue;
             }
 
-            if (seed.primary()) {
-                for (CryptoKey key : this.manageService.listKeys(canonicalAlg)) {
-                    if (Boolean.TRUE.equals(key.getPrimary())) {
-                        throw new PrimaryKeyAlreadyExistsException(
-                                canonicalAlg, Objects.requireNonNullElse(key.getKid(), "<unknown>"));
-                    }
-                }
-            }
             KeyEntry toInsert = canonicalizeAlg(seed, canonicalAlg);
             try {
                 CryptoKey created = this.manageService.createKey(toInsert);
-                log.info("Seeded crypto key into ManagedKeyRepository: alg={}, kid={}, status={}, primary={}",
-                        created.getAlg(), created.getKid(), created.getStatus(), created.getPrimary());
+                log.info("Seeded crypto key into ManagedKeyRepository: alg={}, kid={}, status={}",
+                        created.getAlg(), created.getKid(), created.getStatus());
             }
             catch (KeyAlreadyExistsException ex) {
                 CryptoKey concurrent = this.manageService.loadKeyByKid(seed.kid());
@@ -208,14 +167,14 @@ public class ManagedKeyRepository implements KeyRepository {
             if (cause instanceof RuntimeException runtimeException) {
                 throw runtimeException;
             }
-            throw ex;
+            throw new IllegalStateException(ex.getMessage(), cause);
         }
     }
 
     private static KeyEntry canonicalizeAlg(KeyEntry entry, String canonicalAlg) {
-        return canonicalAlg.equals(entry.alg())
+        return entry.alg().equals(canonicalAlg)
                 ? entry
-                : new KeyEntry(canonicalAlg, entry.kid(), entry.material(), entry.status(), entry.primary());
+                : new KeyEntry(canonicalAlg, entry.kid(), entry.material(), entry.status());
     }
 
     private static String normalize(String alg) {

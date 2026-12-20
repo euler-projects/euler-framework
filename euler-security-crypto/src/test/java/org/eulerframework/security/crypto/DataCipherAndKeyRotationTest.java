@@ -40,6 +40,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,20 +48,29 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DataCipherAndKeyRotationTest {
 
     @Test
-    void jweDataCipherProducesStandardRfc7516JweSupportsKeyRotationAndAadProtection() throws Exception {
+    void jweDataCipherDecouplesKeyRepositoryFromConsumerEncryptionKidAndProtectsAad() throws Exception {
         byte[] keyV1 = KeyMaterialLoader.generateKey();
         byte[] keyV2 = KeyMaterialLoader.generateKey();
+        byte[] webhookKey = KeyMaterialLoader.generateKey();
 
-        KeyRepository repoV1 = InMemoryKeyRepository.builder()
+        // Single shared KeyRepository holds multiple ACTIVE A256GCM keys with zero primary coupling
+        KeyRepository sharedRepo = InMemoryKeyRepository.builder()
                 .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", keyV1)
-                .primaryKid(JweDataCipher.DEFAULT_ALGORITHM, "k1")
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k2", keyV2)
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "webhook-01", webhookKey)
                 .build();
-        DataCipher cipherV1 = new JweDataCipher(repoV1);
+
+        AtomicReference<String> dbKid = new AtomicReference<>("k1");
+        DataCipher dbCipher = new JweDataCipher(EncryptionMethod.A256GCM, sharedRepo, dbKid::get);
+        DataCipher webhookCipher = new JweDataCipher(sharedRepo, "webhook-01");
 
         // Usable directly as Spring Security's TextEncryptor
-        TextEncryptor asSpringTextEncryptor = cipherV1;
+        TextEncryptor asSpringTextEncryptor = dbCipher;
         String ctFromV1 = asSpringTextEncryptor.encrypt("sensitive-email@example.com");
+        String webhookCt = webhookCipher.encrypt("whsec_live_secret");
         assertThat(ctFromV1).isNotEqualTo("sensitive-email@example.com");
+        assertThat(JWEObject.parse(webhookCt).getHeader().getKeyID()).isEqualTo("webhook-01");
+        assertThat(webhookCipher.decrypt(webhookCt)).isEqualTo("whsec_live_secret");
 
         // Verify 100% standard RFC 7516 JWE Compact interoperability with raw Nimbus
         JWEObject parsedV1 = JWEObject.parse(ctFromV1);
@@ -70,21 +80,15 @@ class DataCipherAndKeyRotationTest {
         parsedV1.decrypt(new DirectDecrypter(keyV1));
         assertThat(parsedV1.getPayload().toString()).isEqualTo("sensitive-email@example.com");
 
-        // Rotate primary to k2 while retaining k1 as ACTIVE for historical decryption
-        KeyRepository repoV2 = InMemoryKeyRepository.builder()
-                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", keyV1)
-                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k2", keyV2)
-                .primaryKid(JweDataCipher.DEFAULT_ALGORITHM, "k2")
-                .build();
-        DataCipher cipherV2 = new JweDataCipher(repoV2);
+        // Rotate dbKid from k1 to k2 without touching KeyRepository or webhookCipher
+        dbKid.set("k2");
+        assertThat(dbCipher.decrypt(ctFromV1)).isEqualTo("sensitive-email@example.com");
 
-        assertThat(cipherV2.decrypt(ctFromV1)).isEqualTo("sensitive-email@example.com");
-
-        String ctFromV2 = cipherV2.encrypt("new-secret");
+        String ctFromV2 = dbCipher.encrypt("new-secret");
         assertThat(JWEObject.parse(ctFromV2).getHeader().getKeyID()).isEqualTo("k2");
-        assertThat(cipherV2.decrypt(ctFromV2)).isEqualTo("new-secret");
+        assertThat(dbCipher.decrypt(ctFromV2)).isEqualTo("new-secret");
 
-        // Protected Header AAD integrity: modifying kid in header segment fails GCM tag verification
+        // Protected Header AAD integrity: modifying header segment fails GCM tag verification
         String[] jweParts = ctFromV1.split("\\.", -1);
         assertThat(jweParts).hasSize(5);
         Base64URL forgedHeader = new JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM)
@@ -93,15 +97,15 @@ class DataCipherAndKeyRotationTest {
                 .build()
                 .toBase64URL();
         String tamperedJwe = forgedHeader + "." + jweParts[1] + "." + jweParts[2] + "." + jweParts[3] + "." + jweParts[4];
-        assertThatThrownBy(() -> cipherV2.decrypt(tamperedJwe))
+        assertThatThrownBy(() -> dbCipher.decrypt(tamperedJwe))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("JWE decryption failed");
 
         // Empty string is valid; null is rejected per TextEncryptor / @NullMarked contract
-        assertThat(cipherV2.decrypt(cipherV2.encrypt(""))).isEmpty();
-        assertThatThrownBy(() -> cipherV2.encrypt(null))
+        assertThat(dbCipher.decrypt(dbCipher.encrypt(""))).isEmpty();
+        assertThatThrownBy(() -> dbCipher.encrypt(null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> cipherV2.decrypt(null))
+        assertThatThrownBy(() -> dbCipher.decrypt(null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -122,16 +126,17 @@ class DataCipherAndKeyRotationTest {
     }
 
     @Test
-    void delegatingDataCipherRoutesAcrossJoseMethodsAndSeamlesslyDecryptsLegacyV1Envelopes() throws Exception {
+    void delegatingDataCipherSwitchesPolicyDynamicallyAndDecryptsJoseAndLegacyV1Envelopes() throws Exception {
         byte[] sharedAes256Key = KeyMaterialLoader.generateKey(32);
+        byte[] secondAes256Key = KeyMaterialLoader.generateKey(32);
         byte[] aes128Key = KeyMaterialLoader.generateKey(16);
         byte[] cbcHs512Key = KeyMaterialLoader.generateKey(64);
 
-        // "euler-00" is registered under standard JWA "A256GCM" with the existing 32-byte key file material
         KeyRepository keys = InMemoryKeyRepository.builder()
-                .addKey("A256GCM", "euler-00", sharedAes256Key, KeyStatus.ACTIVE, true)
-                .addKey("A128GCM", "aes128-01", aes128Key, KeyStatus.ACTIVE, true)
-                .addKey("A256CBC-HS512", "cbc512-01", cbcHs512Key, KeyStatus.ACTIVE, true)
+                .addKey("A256GCM", "euler-00", sharedAes256Key)
+                .addKey("A256GCM", "euler-01", secondAes256Key)
+                .addKey("A128GCM", "aes128-01", aes128Key)
+                .addKey("A256CBC-HS512", "cbc512-01", cbcHs512Key)
                 .build();
 
         PlainDataCipher plain = new PlainDataCipher();
@@ -139,8 +144,11 @@ class DataCipherAndKeyRotationTest {
         JweDataCipher a128gcm = new JweDataCipher(EncryptionMethod.A128GCM, keys);
         JweDataCipher a256cbcHs512 = new JweDataCipher(EncryptionMethod.A256CBC_HS512, keys);
 
+        AtomicReference<DataEncryptionSpec> policyRef = new AtomicReference<>(
+                DataEncryptionSpec.enabled("A256GCM", "euler-00"));
+
         DelegatingDataCipher delegating = new DelegatingDataCipher(
-                "A256GCM",
+                policyRef::get,
                 Map.of(
                         PlainDataCipher.ALGORITHM, plain,
                         "A256GCM", a256gcm,
@@ -149,20 +157,37 @@ class DataCipherAndKeyRotationTest {
                 ),
                 keys);
 
-        // 1. Standard JOSE formats (PlainObject + multiple JWA EncryptionMethods)
-        String plainJose = plain.encrypt("from-plain-none");
-        String a128Jose = a128gcm.encrypt("from-a128gcm");
-        String cbcJose = a256cbcHs512.encrypt("from-a256cbc-hs512");
-        String primaryJose = delegating.encrypt("fresh-a256gcm-write");
+        // 1. Policy enabled with (A256GCM, euler-00)
+        String ctEuler00 = delegating.encrypt("fresh-a256gcm-write");
+        assertThat(JWEObject.parse(ctEuler00).getHeader().getEncryptionMethod()).isEqualTo(EncryptionMethod.A256GCM);
+        assertThat(JWEObject.parse(ctEuler00).getHeader().getKeyID()).isEqualTo("euler-00");
 
-        assertThat(JWEObject.parse(primaryJose).getHeader().getEncryptionMethod())
-                .isEqualTo(EncryptionMethod.A256GCM);
+        // 2. Switch policy to (A256GCM, euler-01) -> new writes use euler-01, old decrypts seamlessly
+        policyRef.set(DataEncryptionSpec.enabled("A256GCM", "euler-01"));
+        String ctEuler01 = delegating.encrypt("rotated-a256gcm-write");
+        assertThat(JWEObject.parse(ctEuler01).getHeader().getKeyID()).isEqualTo("euler-01");
+
+        // 3. Switch policy to (A128GCM, aes128-01) and (A256CBC-HS512, cbc512-01)
+        policyRef.set(DataEncryptionSpec.enabled("A128GCM", "aes128-01"));
+        String a128Jose = delegating.encrypt("from-a128gcm");
+        assertThat(JWEObject.parse(a128Jose).getHeader().getEncryptionMethod()).isEqualTo(EncryptionMethod.A128GCM);
+
+        policyRef.set(DataEncryptionSpec.enabled("A256CBC-HS512", "cbc512-01"));
+        String cbcJose = delegating.encrypt("from-a256cbc-hs512");
+        assertThat(JWEObject.parse(cbcJose).getHeader().getEncryptionMethod()).isEqualTo(EncryptionMethod.A256CBC_HS512);
+
+        // 4. Disable encryption -> new writes emit Unsecured JOSE ("alg":"none"), while ALL historical ciphertexts still decrypt!
+        policyRef.set(DataEncryptionSpec.DISABLED);
+        String plainJose = delegating.encrypt("from-plain-none");
+        assertThat(JOSEObject.parse(plainJose)).isInstanceOf(PlainObject.class);
+
         assertThat(delegating.decrypt(plainJose)).isEqualTo("from-plain-none");
+        assertThat(delegating.decrypt(ctEuler00)).isEqualTo("fresh-a256gcm-write");
+        assertThat(delegating.decrypt(ctEuler01)).isEqualTo("rotated-a256gcm-write");
         assertThat(delegating.decrypt(a128Jose)).isEqualTo("from-a128gcm");
         assertThat(delegating.decrypt(cbcJose)).isEqualTo("from-a256cbc-hs512");
-        assertThat(delegating.decrypt(primaryJose)).isEqualTo("fresh-a256gcm-write");
 
-        // 2. Historical v1 colon-separated envelopes (legacy AES-256-GCM without AAD + legacy noop)
+        // 5. Historical v1 colon-separated envelopes (legacy AES-256-GCM without AAD + legacy noop)
         String legacyAesEnvelope = buildHistoricalV1AesGcmEnvelope("euler-00", sharedAes256Key, "+8613800138000");
         String legacyNoopEnvelope = buildHistoricalV1NoopEnvelope("legacy-noop-value");
 
@@ -199,10 +224,6 @@ class DataCipherAndKeyRotationTest {
         assertThat(KeyMaterialLoader.load("A256CBC-HS512", "k64", null, Map.of("passphrase", "dev"))).hasSize(64);
     }
 
-    /**
-     * Produces the exact on-disk byte-for-byte v1 envelope emitted by the
-     * pre-JOSE {@code AesGcmDataCipher} + {@code EncryptedEnvelopeCodec}.
-     */
     private static String buildHistoricalV1AesGcmEnvelope(String kid, byte[] key32, String plaintext) throws Exception {
         Base64.Encoder b64u = Base64.getUrlEncoder().withoutPadding();
         byte[] iv = new byte[12];

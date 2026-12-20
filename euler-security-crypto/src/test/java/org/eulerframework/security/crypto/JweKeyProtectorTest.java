@@ -74,9 +74,9 @@ class JweKeyProtectorTest {
 
         KeyRepository rotatedMasters = InMemoryKeyRepository.builder()
                 .addKey(JweKeyProtector.MASTER_KEY_ALGORITHM, "m1", masterV1)
-                .addKey(JweKeyProtector.MASTER_KEY_ALGORITHM, "m2", masterV2, KeyStatus.ACTIVE, true)
+                .addKey(JweKeyProtector.MASTER_KEY_ALGORITHM, "m2", masterV2)
                 .build();
-        KeyProtector v2Protector = new JweKeyProtector(rotatedMasters);
+        KeyProtector v2Protector = new JweKeyProtector(rotatedMasters, "m2");
 
         assertThat(v2Protector.unwrap("A256GCM", "dek-1", wrappedByV1)).containsExactly(dek);
 

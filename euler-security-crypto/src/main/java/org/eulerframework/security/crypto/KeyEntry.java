@@ -18,33 +18,30 @@ package org.eulerframework.security.crypto;
 import org.springframework.util.Assert;
 
 /**
- * Immutable snapshot of a single data-encryption key managed by the framework.
+ * Immutable snapshot of a single cryptographic key managed by the framework.
  *
- * <p>Used only by algorithms that require keyed cryptography (e.g.
- * {@code AES-256-GCM}). Algorithms without keys (such as {@code noop}) do not
- * go through {@link KeyRepository} or {@link KeyManageService}.
+ * <p>Key entries carry no consumer-policy designation (such as which key a
+ * downstream encryption scenario currently writes with); consumers reference
+ * keys explicitly by their globally unique {@code kid}.
  *
  * <p>Persistence-layer audit fields (such as {@code createdDate} and
  * {@code modifiedDate}) are intentionally excluded from this domain record.
  *
  * @param alg      algorithm identifier this key belongs to, e.g.
- *                 {@code "AES-256-GCM"}; never blank
+ *                 {@code "A256GCM"}; never blank
  * @param kid      globally unique key identifier across all algorithms; never blank
  * @param material raw key material the algorithm expects (e.g. 32 bytes for
  *                 AES-256); never {@code null}, never empty
  * @param status   availability status ({@link KeyStatus#ACTIVE} or
  *                 {@link KeyStatus#DISABLED}); never {@code null}
- * @param primary  {@code true} when this key is the designated write key for
- *                 {@code alg}; requires {@code status == KeyStatus.ACTIVE}
  */
-public record KeyEntry(String alg, String kid, byte[] material, KeyStatus status, boolean primary) {
+public record KeyEntry(String alg, String kid, byte[] material, KeyStatus status) {
 
     /**
-     * Convenience constructor for an {@link KeyStatus#ACTIVE} key with the
-     * given {@code primary} flag.
+     * Convenience constructor for an {@link KeyStatus#ACTIVE} key.
      */
-    public KeyEntry(String alg, String kid, byte[] material, boolean primary) {
-        this(alg, kid, material, KeyStatus.ACTIVE, primary);
+    public KeyEntry(String alg, String kid, byte[] material) {
+        this(alg, kid, material, KeyStatus.ACTIVE);
     }
 
     public KeyEntry {
@@ -55,16 +52,12 @@ public record KeyEntry(String alg, String kid, byte[] material, KeyStatus status
             throw new IllegalArgumentException("material must not be empty");
         }
         Assert.notNull(status, "status must not be null");
-        if (primary && status != KeyStatus.ACTIVE) {
-            throw new IllegalArgumentException("A primary key must have ACTIVE status, got " + status);
-        }
     }
 
     @Override
     public String toString() {
         return "KeyEntry{alg=" + this.alg
                 + ", kid=" + this.kid
-                + ", status=" + this.status
-                + ", primary=" + this.primary + '}';
+                + ", status=" + this.status + '}';
     }
 }

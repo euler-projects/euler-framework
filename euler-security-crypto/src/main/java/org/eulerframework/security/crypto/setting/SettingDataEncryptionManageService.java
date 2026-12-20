@@ -1,0 +1,262 @@
+/*
+ * Copyright 2013-present the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.eulerframework.security.crypto.setting;
+
+import com.nimbusds.jose.EncryptionMethod;
+import org.eulerframework.security.crypto.CryptoKey;
+import org.eulerframework.security.crypto.DataEncryptionManageService;
+import org.eulerframework.security.crypto.DataEncryptionPolicy;
+import org.eulerframework.security.crypto.DataEncryptionSpec;
+import org.eulerframework.security.crypto.DefaultDataEncryptionPolicy;
+import org.eulerframework.security.crypto.IllegalKeyStateTransitionException;
+import org.eulerframework.security.crypto.JweDataCipher;
+import org.eulerframework.security.crypto.KeyManageService;
+import org.eulerframework.security.crypto.KeyNotFoundException;
+import org.eulerframework.security.crypto.KeyStatus;
+import org.eulerframework.setting.SettingId;
+import org.eulerframework.setting.SettingService;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
+
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * {@link DataEncryptionManageService} implementation backed by
+ * {@code euler-setting}'s extensible {@link SettingService}.
+ *
+ * <p>Persists the default data-encryption policy as an atomic typed
+ * {@link DataEncryptionSpec} entry under {@code (namespace, settingKey)}
+ * (default {@code ("euler.security.crypto", "data-encryption")}), so replacing
+ * the underlying {@code SettingStore} (JDBC {@code sys_setting}, Redis,
+ * MongoDB, Consul, etc.) automatically switches data-encryption policy storage
+ * with zero crypto-specific persistence code:
+ * <ul>
+ *   <li><b>Runtime hot path ({@link #getCachedPolicySpec()})</b>: reads through
+ *       {@link SettingService#getOrDefault} (backed by {@code SettingService}'s
+ *       Guava cache of deserialized {@link DataEncryptionSpec} instances, with
+ *       instant local-node eviction on write and {@code SettingChangeNotifier}
+ *       / TTL convergence across peer nodes).</li>
+ *   <li><b>Management operations ({@link #loadPolicy()},
+ *       {@link #loadPolicySpec()})</b>: reads uncached via
+ *       {@link SettingService#getDirectOrDefault} so multi-node administrative
+ *       reads and mutations always observe live storage truth immediately.</li>
+ * </ul>
+ */
+public class SettingDataEncryptionManageService implements DataEncryptionManageService {
+
+    public static final String DEFAULT_NAMESPACE = "euler.security.crypto";
+    public static final String DEFAULT_SETTING_KEY = "data-encryption";
+
+    private static final int MAX_ALG_LENGTH = 64;
+    private static final int MAX_KID_LENGTH = 128;
+    private static final Logger log = LoggerFactory.getLogger(SettingDataEncryptionManageService.class);
+
+    private final SettingService settingService;
+    private final KeyManageService keyManageService;
+    private final String namespace;
+    private final String settingKey;
+    private final Set<String> supportedAlgorithms;
+    private final List<String> orderedSupportedAlgorithms;
+
+    public SettingDataEncryptionManageService(SettingService settingService,
+                                              KeyManageService keyManageService) {
+        this(settingService, keyManageService, DEFAULT_NAMESPACE, DEFAULT_SETTING_KEY, defaultSupportedAlgorithms());
+    }
+
+    public SettingDataEncryptionManageService(SettingService settingService,
+                                              KeyManageService keyManageService,
+                                              String namespace,
+                                              String settingKey,
+                                              Collection<String> supportedAlgorithms) {
+        this.settingService = Objects.requireNonNull(settingService, "settingService must not be null");
+        this.keyManageService = Objects.requireNonNull(keyManageService, "keyManageService must not be null");
+        this.namespace = SettingId.validateNamespace(namespace);
+        this.settingKey = SettingId.validateKey(settingKey);
+        Assert.notEmpty(supportedAlgorithms, "supportedAlgorithms must not be empty");
+        Set<String> normalizedAlgs = new LinkedHashSet<>();
+        for (String alg : supportedAlgorithms) {
+            Assert.hasText(alg, "supported algorithm must not be blank");
+            normalizedAlgs.add(alg.toUpperCase(Locale.ROOT));
+        }
+        this.supportedAlgorithms = Set.copyOf(normalizedAlgs);
+        this.orderedSupportedAlgorithms = List.copyOf(normalizedAlgs);
+    }
+
+    /**
+     * Reads the active {@link DataEncryptionSpec} through
+     * {@link SettingService}'s cache (defaulting to
+     * {@link DataEncryptionSpec#DISABLED}), suitable for bridging onto
+     * {@code DataEncryptionPolicySource} without double caching.
+     */
+    public DataEncryptionSpec getCachedPolicySpec() {
+        return this.settingService.getOrDefault(
+                this.namespace, this.settingKey, DataEncryptionSpec.class, DataEncryptionSpec.DISABLED);
+    }
+
+    @Override
+    public boolean initializePolicyIfAbsent(DataEncryptionSpec initialSpec) {
+        Objects.requireNonNull(initialSpec, "initialSpec must not be null");
+        DataEncryptionSpec validated = validateAndResolveSpec(
+                initialSpec.enabled(), initialSpec.alg(), initialSpec.kid());
+        boolean seeded = this.settingService.putIfAbsent(this.namespace, this.settingKey, validated);
+        if (seeded) {
+            log.info("Seeded initial data-encryption policy into settings ({}/{}): enabled={}, alg={}, kid={}",
+                    this.namespace, this.settingKey, validated.enabled(), validated.alg(), validated.kid());
+        }
+        return seeded;
+    }
+
+    @Override
+    public DataEncryptionPolicy loadPolicy() {
+        return DefaultDataEncryptionPolicy.fromSpec(loadPolicySpec());
+    }
+
+    @Override
+    public DataEncryptionSpec loadPolicySpec() {
+        return this.settingService.getDirectOrDefault(
+                this.namespace, this.settingKey, DataEncryptionSpec.class, DataEncryptionSpec.DISABLED);
+    }
+
+    @Override
+    public DataEncryptionPolicy updatePolicy(DataEncryptionPolicy policy) {
+        Objects.requireNonNull(policy, "policy must not be null");
+        Boolean enabled = policy.getEnabled();
+        Assert.notNull(enabled, "enabled must not be null");
+
+        DataEncryptionSpec resolved = validateAndResolveSpec(enabled, policy.getAlg(), policy.getKid());
+        DataEncryptionSpec persisted = this.settingService.put(this.namespace, this.settingKey, resolved);
+        log.info("Updated data-encryption policy in settings ({}/{}): enabled={}, alg={}, kid={}",
+                this.namespace, this.settingKey, persisted.enabled(), persisted.alg(), persisted.kid());
+        return DefaultDataEncryptionPolicy.fromSpec(persisted);
+    }
+
+    @Override
+    public DataEncryptionPolicy patchPolicy(DataEncryptionPolicy policy) {
+        Objects.requireNonNull(policy, "policy must not be null");
+        DataEncryptionSpec current = loadPolicySpec();
+
+        boolean effectiveEnabled = policy.getEnabled() != null
+                ? policy.getEnabled()
+                : current.enabled();
+        String effectiveKid = policy.getKid() != null
+                ? policy.getKid()
+                : current.kid();
+        String effectiveAlg;
+        if (policy.getAlg() != null) {
+            effectiveAlg = policy.getAlg();
+        }
+        else if (policy.getKid() != null && !Objects.equals(policy.getKid(), current.kid())) {
+            effectiveAlg = null;
+        }
+        else {
+            effectiveAlg = current.alg();
+        }
+
+        DataEncryptionSpec resolved = validateAndResolveSpec(effectiveEnabled, effectiveAlg, effectiveKid);
+        DataEncryptionSpec persisted = this.settingService.put(this.namespace, this.settingKey, resolved);
+        log.info("Patched data-encryption policy in settings ({}/{}): enabled={}, alg={}, kid={}",
+                this.namespace, this.settingKey, persisted.enabled(), persisted.alg(), persisted.kid());
+        return DefaultDataEncryptionPolicy.fromSpec(persisted);
+    }
+
+    @Override
+    public List<String> supportedAlgorithms() {
+        return this.orderedSupportedAlgorithms;
+    }
+
+    private DataEncryptionSpec validateAndResolveSpec(boolean enabled,
+                                                      @Nullable String requestedAlg,
+                                                      @Nullable String requestedKid) {
+        if (!enabled) {
+            return DataEncryptionSpec.DISABLED;
+        }
+        if (!StringUtils.hasText(requestedKid)) {
+            throw new IllegalArgumentException("kid is required when data encryption is enabled");
+        }
+        String validKid = validateKid(requestedKid);
+        CryptoKey key = this.keyManageService.loadKeyByKid(validKid);
+        if (key == null) {
+            throw new KeyNotFoundException(validKid);
+        }
+        if (key.getStatus() != KeyStatus.ACTIVE) {
+            throw new IllegalKeyStateTransitionException("Key '" + validKid
+                    + "' has status " + key.getStatus()
+                    + " and cannot be bound to active data encryption; choose an ACTIVE key");
+        }
+        String keyAlg = validateAndNormalizeAlg(
+                Objects.requireNonNull(key.getAlg(), "Persisted key has null alg"));
+        if (!this.supportedAlgorithms.contains(keyAlg)) {
+            throw new IllegalArgumentException("Key '" + validKid + "' uses algorithm '" + keyAlg
+                    + "', which is not a supported data-encryption algorithm; supported: "
+                    + this.orderedSupportedAlgorithms);
+        }
+        if (StringUtils.hasText(requestedAlg)) {
+            String normalizedRequestedAlg = validateAndNormalizeAlg(requestedAlg);
+            if (!this.supportedAlgorithms.contains(normalizedRequestedAlg)) {
+                throw new IllegalArgumentException("Unsupported data-encryption algorithm '" + requestedAlg
+                        + "'; supported: " + this.orderedSupportedAlgorithms);
+            }
+            if (!keyAlg.equals(normalizedRequestedAlg)) {
+                throw new IllegalArgumentException("Key '" + validKid + "' belongs to algorithm '"
+                        + keyAlg + "', expected '" + normalizedRequestedAlg + "'");
+            }
+        }
+        return DataEncryptionSpec.enabled(keyAlg, validKid);
+    }
+
+    private static String validateAndNormalizeAlg(String alg) {
+        Assert.hasText(alg, "alg must not be blank");
+        if (alg.length() > MAX_ALG_LENGTH) {
+            throw new IllegalArgumentException("alg exceeds maximum length of " + MAX_ALG_LENGTH + " characters");
+        }
+        for (int i = 0; i < alg.length(); i++) {
+            char c = alg.charAt(i);
+            if (c <= 0x1F || c == 0x7F || Character.isWhitespace(c)) {
+                throw new IllegalArgumentException("alg must not contain whitespace or control characters");
+            }
+        }
+        return alg.toUpperCase(Locale.ROOT);
+    }
+
+    private static String validateKid(@Nullable String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        String nonNullKid = Objects.requireNonNull(kid);
+        if (nonNullKid.length() > MAX_KID_LENGTH) {
+            throw new IllegalArgumentException("kid exceeds maximum length of " + MAX_KID_LENGTH + " characters");
+        }
+        for (int i = 0; i < nonNullKid.length(); i++) {
+            char c = nonNullKid.charAt(i);
+            if (c <= 0x1F || c == 0x7F || c == '/' || Character.isWhitespace(c)) {
+                throw new IllegalArgumentException("kid must not contain whitespace, '/' or control characters");
+            }
+        }
+        return nonNullKid;
+    }
+
+    private static List<String> defaultSupportedAlgorithms() {
+        return JweDataCipher.SUPPORTED_ENCRYPTION_METHODS.stream()
+                .map(EncryptionMethod::getName)
+                .toList();
+    }
+}

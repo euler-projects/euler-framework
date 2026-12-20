@@ -17,8 +17,8 @@ package org.eulerframework.security.crypto.web;
 
 /**
  * Shared path constants for the {@code euler-security-crypto} administrative
- * REST endpoint suite (key management as well as data-encryption settings and
- * policy endpoints).
+ * REST endpoint suite (key management as well as data-encryption policy
+ * management).
  */
 public abstract class CryptoEndpoints {
 
@@ -35,9 +35,14 @@ public abstract class CryptoEndpoints {
     public static final String DEFAULT_BASE_PATH = "/admin/api/crypto";
 
     /**
-     * Sub-path under {@link #DEFAULT_BASE_PATH} for encryption key management.
+     * Sub-path under {@link #DEFAULT_BASE_PATH} for cryptographic key management.
      */
     public static final String KEYS_SUB_PATH = "/keys";
+
+    /**
+     * Sub-path under {@link #DEFAULT_BASE_PATH} for data-encryption policy management.
+     */
+    public static final String ENCRYPTION_SUB_PATH = "/encryption";
 
     private CryptoEndpoints() {
     }

@@ -18,25 +18,16 @@ package org.eulerframework.security.crypto;
 import org.springframework.util.Assert;
 
 /**
- * Lookup API for data-encryption keys.
+ * Lookup API for cryptographic keys managed by the framework.
  *
- * <p>Key identifiers ({@code kid}) are globally unique across all algorithms,
- * while {@code primary} designation is scoped per algorithm: each algorithm may
- * designate at most one {@link KeyStatus#ACTIVE} key as {@code primary} for new
- * writes, and all {@link KeyStatus#ACTIVE} keys remain eligible to decrypt
- * ciphertexts stamped with their {@code kid}. Algorithms that do not use keys
- * at all (e.g. {@code noop}) are not registered here — they are wired directly
- * into {@link DelegatingDataCipher}.
+ * <p>Key identifiers ({@code kid}) are globally unique across all algorithms.
+ * A {@code KeyRepository} is deliberately decoupled from downstream encryption
+ * policies: it knows nothing about which key a particular consumer currently
+ * uses for new writes. Consumers look up keys explicitly by {@code kid}, while
+ * algorithms that do not use keys at all (e.g. JOSE {@code "none"}) bypass
+ * {@code KeyRepository} entirely.
  */
 public interface KeyRepository {
-
-    /**
-     * Returns the primary {@link KeyStatus#ACTIVE} key for {@code alg} — the
-     * one that new ciphertexts under {@code alg} should be encrypted with.
-     * Throws {@link IllegalStateException} when no primary key is registered
-     * for {@code alg}.
-     */
-    KeyEntry getPrimaryKey(String alg);
 
     /**
      * Returns the {@link KeyStatus#ACTIVE} key identified by its globally
