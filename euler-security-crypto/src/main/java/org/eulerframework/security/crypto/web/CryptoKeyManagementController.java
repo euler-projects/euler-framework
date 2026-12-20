@@ -58,9 +58,12 @@ import java.util.Objects;
  *
  * <p>Intentionally free of Spring Security annotations so {@code euler-security-crypto}
  * imposes no {@code spring-security-core} dependency; authentication and
- * authorization MUST be enforced by the host application's HTTP filter chain.
+ * authorization are enforced at the HTTP filter-chain layer (by default,
+ * {@code euler-boot-autoconfigure} restricts {@code base-path} and
+ * {@code base-path/**} to {@code euler.security.web.endpoint.crypto.authorities},
+ * defaulting to {@code ["root", "admin"]}).
  *
- * <h2>Endpoints (relative to {@code euler.security.crypto.endpoint.base-path})</h2>
+ * <h2>Endpoints (relative to {@code <euler.security.web.endpoint.crypto.base-path>/keys})</h2>
  * <ul>
  *   <li>{@code GET} ({@code ?alg=}) &mdash; list managed keys as {@link CryptoKey}</li>
  *   <li>{@code GET /{kid}} &mdash; fetch a single key by globally unique {@code kid} as {@link CryptoKey}</li>
@@ -72,10 +75,10 @@ import java.util.Objects;
  * </ul>
  */
 @RestController
-@RequestMapping("${euler.security.crypto.endpoint.base-path:" + CryptoKeyManagementController.DEFAULT_BASE_PATH + "}")
+@RequestMapping("${" + CryptoEndpoints.BASE_PATH_PROPERTY + ":" + CryptoEndpoints.DEFAULT_BASE_PATH + "}" + CryptoEndpoints.KEYS_SUB_PATH)
 public class CryptoKeyManagementController {
 
-    public static final String DEFAULT_BASE_PATH = "/admin/api/crypto/keys";
+    public static final String DEFAULT_PATH = CryptoEndpoints.DEFAULT_BASE_PATH + CryptoEndpoints.KEYS_SUB_PATH;
 
     private final KeyManageService keyManageService;
 
