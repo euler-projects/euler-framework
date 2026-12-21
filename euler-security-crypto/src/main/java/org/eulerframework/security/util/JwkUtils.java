@@ -23,7 +23,6 @@ import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.KeyType;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkStatus;
 import org.springframework.util.Assert;
@@ -101,7 +100,7 @@ public final class JwkUtils {
         try {
             thumbprint = jwk.computeThumbprint().toString();
         } catch (JOSEException e) {
-            throw ExceptionUtils.asRuntimeException(e);
+            throw new IllegalStateException("Failed to compute JWK thumbprint", e);
         }
         String kid = (jwk.getKeyID() == null) ? "" : jwk.getKeyID();
         String alg = (jwk.getAlgorithm() == null) ? "" : jwk.getAlgorithm().getName();
@@ -116,7 +115,7 @@ public final class JwkUtils {
         try {
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
-            throw ExceptionUtils.asRuntimeException(e);
+            throw new IllegalStateException("SHA-256 algorithm not available", e);
         }
     }
 
@@ -138,7 +137,7 @@ public final class JwkUtils {
         try {
             return jwk.computeThumbprint().toString();
         } catch (JOSEException e) {
-            throw ExceptionUtils.asRuntimeException(e);
+            throw new IllegalStateException("Failed to compute JWK thumbprint", e);
         }
     }
 

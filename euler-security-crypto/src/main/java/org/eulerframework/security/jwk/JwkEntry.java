@@ -17,7 +17,7 @@ package org.eulerframework.security.jwk;
 
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.KeyUse;
-import jakarta.annotation.Nonnull;
+import org.jspecify.annotations.NonNull;
 import org.eulerframework.security.util.JwkUtils;
 import org.springframework.util.Assert;
 
@@ -43,13 +43,13 @@ import java.util.Date;
  *         MUST expose the private key half.</li>
  * </ul>
  */
-public record JwkEntry(@Nonnull JWK jwk, @Nonnull JwkStatus status, @Nonnull byte[] fingerprint) {
+public record JwkEntry(@NonNull JWK jwk, @NonNull JwkStatus status, @NonNull byte[] fingerprint) {
 
     /**
      * Convenience constructor that derives the fingerprint from
      * {@link JwkUtils#fingerprint(JWK, JwkStatus)}.
      */
-    public JwkEntry(@Nonnull JWK jwk, @Nonnull JwkStatus status) {
+    public JwkEntry(@NonNull JWK jwk, @NonNull JwkStatus status) {
         this(jwk, status, JwkUtils.fingerprint(jwk, status));
     }
 
@@ -66,13 +66,13 @@ public record JwkEntry(@Nonnull JWK jwk, @Nonnull JwkStatus status, @Nonnull byt
     }
 
     /** Shortcut for {@code jwk.getKeyID()}. */
-    @Nonnull
+    @NonNull
     public String kid() {
         return this.jwk.getKeyID();
     }
 
     /** Shortcut for {@code jwk.getIssueTime()} as an {@link Instant}. */
-    @Nonnull
+    @NonNull
     public Instant iat() {
         return this.jwk.getIssueTime().toInstant();
     }
@@ -130,7 +130,7 @@ public record JwkEntry(@Nonnull JWK jwk, @Nonnull JwkStatus status, @Nonnull byt
                 && !isExpired();
     }
 
-    @Nonnull
+    @NonNull
     @Override
     public String toString() {
         return "JwkEntry{kid=" + this.kid()

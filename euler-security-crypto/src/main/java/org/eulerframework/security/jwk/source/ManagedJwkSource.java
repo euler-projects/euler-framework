@@ -21,7 +21,7 @@ import com.nimbusds.jose.jwk.JWKSelector;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
-import jakarta.annotation.Nonnull;
+import org.jspecify.annotations.NonNull;
 import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkRepository;
 import org.eulerframework.security.jwk.JwkStatus;
@@ -170,8 +170,8 @@ public final class ManagedJwkSource implements JWKSource<SecurityContext> {
     }
 
 
-    record LiveState(@Nonnull JWKSet publicationJwks,
-                     @Nonnull JWKSet signingJwks,
-                     @Nonnull String fingerprint) {
+    record LiveState(@NonNull JWKSet publicationJwks,
+                     @NonNull JWKSet signingJwks,
+                     @NonNull String fingerprint) {
     }
 }

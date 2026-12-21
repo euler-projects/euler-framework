@@ -43,11 +43,6 @@
             <artifactId>jackson-dataformat-cbor</artifactId>
             <optional>true</optional>
         </dependency>
-        <dependency>
-            <groupId>com.nimbusds</groupId>
-            <artifactId>nimbus-jose-jwt</artifactId>
-            <optional>true</optional>
-        </dependency>
 
         <dependency>
             <groupId>tools.jackson.core</groupId>
@@ -76,6 +71,11 @@
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>euler-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>euler-security-crypto</artifactId>
             <version>${project.version}</version>
         </dependency>
 

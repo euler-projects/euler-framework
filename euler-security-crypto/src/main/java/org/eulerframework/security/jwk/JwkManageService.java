@@ -79,4 +79,15 @@ public interface JwkManageService {
      * circuit the rebuild.
      */
     String getFingerprint();
+
+    /**
+     * Explicitly re-wraps all persisted JWKs whose encrypted envelope is not
+     * yet protected by the current active Master Key (KEK), migrating them
+     * onto the active KEK without altering JWK material or fingerprints.
+     *
+     * @return the number of persisted JWKs that were re-wrapped
+     */
+    default int rewrapJwks() {
+        return 0;
+    }
 }

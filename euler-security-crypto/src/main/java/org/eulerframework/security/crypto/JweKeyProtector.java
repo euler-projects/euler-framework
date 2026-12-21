@@ -24,6 +24,7 @@ import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.DirectDecrypter;
 import com.nimbusds.jose.crypto.DirectEncrypter;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.OctetSequenceKey;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -36,20 +37,21 @@ import java.util.Objects;
  * Standard RFC 7517 §7 <em>Encrypted JWK</em> implementation of
  * {@link KeyProtector}.
  *
- * <p>Wraps each symmetric key as an RFC 7517 {@link OctetSequenceKey} JSON
- * document encrypted inside an RFC 7516 JWE Compact Serialization envelope
+ * <p>Wraps either a raw symmetric DEK (encoded as an RFC 7517
+ * {@link OctetSequenceKey}) or any arbitrary RFC 7517 {@link JWK} (RSA, EC,
+ * OKP, or symmetric) inside an RFC 7516 JWE Compact Serialization envelope
  * ({@code "alg": "dir"}, {@code "enc": "A256GCM"}, {@code "cty": "jwk+json"})
  * using the designated 32-byte Master Key (KEK) identified by
  * {@code wrappingMasterKid}:
  * <pre>{@code
  * Header:  {"alg":"dir","enc":"A256GCM","kid":"<masterKid>","cty":"jwk+json"}
- * Payload: {"kty":"oct","alg":"A256GCM","kid":"<dekKid>","k":"<base64url(key)>"}
+ * Payload: <RFC 7517 JWK JSON>
  * }</pre>
  *
  * <p>The outer JWE Protected Header remains 100% pure standard JOSE parameters
  * (zero custom header claims), while the AEAD-authenticated inner JWK binds
- * {@code (alg, kid)} so wrapped key rows cannot be transplanted across key
- * identifiers or algorithms in persistent storage.
+ * key metadata ({@code alg}, {@code kid}, key parameters) against tampering or
+ * cross-row transplantation.
  */
 public final class JweKeyProtector implements KeyProtector {
 
@@ -106,29 +108,12 @@ public final class JweKeyProtector implements KeyProtector {
             throw new IllegalArgumentException("material must not be empty");
         }
 
-        KeyEntry master = this.masterKeys.getKey(MASTER_KEY_ALGORITHM, this.wrappingMasterKid);
-        assertMasterKeyLength(master);
-
         String canonicalDekAlg = alg.toUpperCase(Locale.ROOT);
         OctetSequenceKey dekJwk = new OctetSequenceKey.Builder(material)
                 .algorithm(new Algorithm(canonicalDekAlg))
                 .keyID(kid)
                 .build();
-
-        JWEHeader header = new JWEHeader.Builder(JWEAlgorithm.DIR, ENCRYPTION_METHOD)
-                .keyID(master.kid())
-                .contentType(CONTENT_TYPE_JWK_JSON)
-                .build();
-
-        JWEObject jweObject = new JWEObject(header, new Payload(dekJwk.toJSONString()));
-        try {
-            jweObject.encrypt(new DirectEncrypter(master.material()));
-        }
-        catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to wrap key (alg=" + canonicalDekAlg + ", kid=" + kid
-                    + ") with master kid=" + master.kid(), ex);
-        }
-        return jweObject.serialize();
+        return wrapJwk(dekJwk);
     }
 
     @Override
@@ -137,12 +122,62 @@ public final class JweKeyProtector implements KeyProtector {
         Assert.hasText(kid, "kid must not be blank");
         Assert.hasText(wrappedMaterial, "wrappedMaterial must not be blank");
 
+        String canonicalDekAlg = alg.toUpperCase(Locale.ROOT);
+        JWK unwrappedJwk = unwrapJwk(wrappedMaterial);
+        if (!(unwrappedJwk instanceof OctetSequenceKey dekJwk)) {
+            throw new IllegalStateException("Decrypted key payload is not a valid RFC 7517 symmetric JWK (kid="
+                    + kid + ")");
+        }
+
+        Algorithm jwkAlg = dekJwk.getAlgorithm();
+        if (jwkAlg == null
+                || !canonicalDekAlg.equalsIgnoreCase(jwkAlg.getName())
+                || !kid.equals(dekJwk.getKeyID())) {
+            throw new IllegalStateException("Failed to unwrap key: Encrypted JWK metadata mismatch "
+                    + "(expected alg=" + canonicalDekAlg + ", kid=" + kid
+                    + "; actual alg=" + jwkAlg + ", kid=" + dekJwk.getKeyID() + ")");
+        }
+
+        byte[] unwrapped = dekJwk.toByteArray();
+        if (unwrapped.length == 0) {
+            throw new IllegalStateException("Unwrapped key JWK material is empty (kid=" + kid + ")");
+        }
+        return unwrapped;
+    }
+
+    @Override
+    public String wrapJwk(JWK jwk) {
+        Objects.requireNonNull(jwk, "jwk must not be null");
+
+        KeyEntry master = this.masterKeys.getKey(MASTER_KEY_ALGORITHM, this.wrappingMasterKid);
+        assertMasterKeyLength(master);
+
+        JWEHeader header = new JWEHeader.Builder(JWEAlgorithm.DIR, ENCRYPTION_METHOD)
+                .keyID(master.kid())
+                .contentType(CONTENT_TYPE_JWK_JSON)
+                .build();
+
+        JWEObject jweObject = new JWEObject(header, new Payload(jwk.toJSONString()));
+        try {
+            jweObject.encrypt(new DirectEncrypter(master.material()));
+        }
+        catch (JOSEException ex) {
+            throw new IllegalStateException("Failed to wrap JWK (kid=" + jwk.getKeyID()
+                    + ") with master kid=" + master.kid(), ex);
+        }
+        return jweObject.serialize();
+    }
+
+    @Override
+    public JWK unwrapJwk(String wrappedJwk) {
+        Assert.hasText(wrappedJwk, "wrappedJwk must not be blank");
+
         JWEObject jweObject;
         try {
-            jweObject = JWEObject.parse(wrappedMaterial);
+            jweObject = JWEObject.parse(wrappedJwk);
         }
         catch (ParseException ex) {
-            throw new IllegalStateException("Malformed Encrypted JWK envelope (kid=" + kid + ")", ex);
+            throw new IllegalStateException("Malformed Encrypted JWK envelope", ex);
         }
 
         JWEHeader header = jweObject.getHeader();
@@ -160,40 +195,21 @@ public final class JweKeyProtector implements KeyProtector {
             throw new IllegalStateException("Wrapped key JWE header missing master 'kid'");
         }
 
-        String canonicalDekAlg = alg.toUpperCase(Locale.ROOT);
         KeyEntry master = this.masterKeys.getKey(MASTER_KEY_ALGORITHM, masterKid);
         assertMasterKeyLength(master);
         try {
             jweObject.decrypt(new DirectDecrypter(master.material()));
         }
         catch (JOSEException ex) {
-            throw new IllegalStateException("Failed to unwrap key (alg=" + canonicalDekAlg + ", kid=" + kid
-                    + ") with master kid=" + masterKid, ex);
+            throw new IllegalStateException("Failed to unwrap JWK with master kid=" + masterKid, ex);
         }
 
-        OctetSequenceKey dekJwk;
         try {
-            dekJwk = OctetSequenceKey.parse(jweObject.getPayload().toString());
+            return JWK.parse(jweObject.getPayload().toString());
         }
         catch (ParseException ex) {
-            throw new IllegalStateException("Decrypted key payload is not a valid RFC 7517 symmetric JWK (kid="
-                    + kid + ")", ex);
+            throw new IllegalStateException("Decrypted key payload is not a valid RFC 7517 JWK", ex);
         }
-
-        Algorithm jwkAlg = dekJwk.getAlgorithm();
-        if (jwkAlg == null
-                || !canonicalDekAlg.equalsIgnoreCase(jwkAlg.getName())
-                || !kid.equals(dekJwk.getKeyID())) {
-            throw new IllegalStateException("Failed to unwrap key: Encrypted JWK metadata mismatch "
-                    + "(expected alg=" + canonicalDekAlg + ", kid=" + kid
-                    + "; actual alg=" + jwkAlg + ", kid=" + dekJwk.getKeyID() + ")");
-        }
-
-        byte[] unwrapped = dekJwk.toByteArray();
-        if (unwrapped.length == 0) {
-            throw new IllegalStateException("Unwrapped key JWK material is empty (kid=" + kid + ")");
-        }
-        return unwrapped;
     }
 
     @Override

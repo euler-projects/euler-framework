@@ -15,16 +15,19 @@
  */
 package org.eulerframework.security.crypto;
 
+import com.nimbusds.jose.jwk.JWK;
+
 import java.util.Arrays;
 
 /**
  * Key Encryption Key (KEK) envelope-protection SPI for safeguarding raw Data
- * Encryption Keys (DEKs) before they are persisted to a database or external
- * store.
+ * Encryption Keys (DEKs) and RFC 7517 {@link JWK} key material (symmetric or
+ * asymmetric) before they are persisted to a database or external store.
  *
- * <p>Implementations MUST cryptographically bind {@code (alg, kid)} (for
- * example as AEAD Associated Authenticated Data) so that a wrapped DEK row
- * cannot be transplanted across key identifiers in persistent storage.
+ * <p>For symmetric DEKs, implementations MUST cryptographically bind
+ * {@code (alg, kid)} (for example as AEAD Associated Authenticated Data or
+ * inside an AEAD-authenticated JWK payload) so that a wrapped DEK row cannot
+ * be transplanted across key identifiers in persistent storage.
  *
  * <p>The framework ships {@link JweKeyProtector} for local file/passphrase
  * master keys; cloud deployments may substitute an implementation backed by
@@ -72,5 +75,33 @@ public interface KeyProtector {
         finally {
             Arrays.fill(material, (byte) 0);
         }
+    }
+
+    /**
+     * Wrap (encrypt) an arbitrary RFC 7517 {@link JWK} (symmetric or
+     * asymmetric, public or private) under the current primary KEK.
+     *
+     * <p>Implementations SHOULD emit a standard RFC 7517 §7 Encrypted JWK
+     * envelope ({@code cty: "jwk+json"}).
+     */
+    default String wrapJwk(JWK jwk) {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " does not support wrapping JWK objects");
+    }
+
+    /**
+     * Unwrap (decrypt) a previously {@link #wrapJwk(JWK) wrapped} {@link JWK}.
+     */
+    default JWK unwrapJwk(String wrappedJwk) {
+        throw new UnsupportedOperationException(
+                getClass().getName() + " does not support unwrapping JWK objects");
+    }
+
+    /**
+     * Re-wrap a previously {@link #wrapJwk(JWK) wrapped} {@link JWK} under the
+     * current primary KEK.
+     */
+    default String rewrapJwk(String wrappedJwk) {
+        return wrapJwk(unwrapJwk(wrappedJwk));
     }
 }
