@@ -30,7 +30,7 @@ import org.eulerframework.security.authentication.appattest.InMemoryAppAttestIns
 import org.eulerframework.security.oauth2.core.EulerClientAuthenticationMethod;
 import org.eulerframework.security.oauth2.core.EulerClientAttestationProof;
 import org.eulerframework.security.provisioning.jit.JitProvisioningPolicy;
-import org.eulerframework.security.util.JwkUtils;
+import org.eulerframework.security.jwk.JwkUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.lang.Nullable;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;

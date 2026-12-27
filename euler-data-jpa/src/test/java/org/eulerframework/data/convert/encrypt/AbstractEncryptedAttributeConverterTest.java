@@ -16,10 +16,10 @@
 package org.eulerframework.data.convert.encrypt;
 
 import org.eulerframework.security.crypto.DataCipher;
-import org.eulerframework.security.crypto.InMemoryKeyRepository;
 import org.eulerframework.security.crypto.JweDataCipher;
-import org.eulerframework.security.crypto.KeyMaterialLoader;
+import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.keygen.KeyGenerators;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,8 +45,8 @@ class AbstractEncryptedAttributeConverterTest {
     @Test
     void handlesNullOutsideDataCipherAndRoundTripsNonNullValues() {
         DataCipher cipher = new JweDataCipher(
-                InMemoryKeyRepository.builder()
-                        .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyMaterialLoader.generateKey())
+                InMemoryJwkRepository.builder()
+                        .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyGenerators.secureRandom(32).generateKey())
                         .build(),
                 "k1");
         StringEncryptedConverter converter = new StringEncryptedConverter(cipher);

@@ -13,34 +13,69 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package org.eulerframework.security.jwk;
 
-import com.nimbusds.jose.jwk.JWK;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Instant;
 
 /**
- * Mutable view of a JWK managed by a {@link JwkManageService} implementation.
- * Concrete types typically double as the persistence entity (JPA, Mongo,
- * etc.), which is why the interface is kept intentionally thin: it surfaces
- * only the three framework-level fields that are needed to project the
- * entry back into a {@link JwkEntry} snapshot.
+ * Management-plane and web-facing DTO representation of a managed RFC 7517 JWK,
+ * deliberately separated from the internal runtime {@link JwkEntry} snapshot so
+ * private or symmetric secret key material never crosses management or HTTP
+ * boundaries.
+ *
+ * <p>Following the same design philosophy as {@code EulerOAuth2Client} and
+ * {@code AppAttestApp}, nullable getters support partial-update ({@code PATCH})
+ * semantics via {@link JwkManageService#patchJwk(ManagedJwk)}: fields left
+ * {@code null} denote "unspecified; preserve the persisted value".
  */
 public interface ManagedJwk {
 
-    /** Stable key identifier; unique within the owning store. */
-    String getKid();
-
-    /** Underlying Nimbus {@link JWK} (public or private depending on status). */
-    JWK getJwk();
-
-    /** Lifecycle status tracked outside the key material itself. */
-    JwkStatus getStatus();
+    /**
+     * Globally unique key identifier ({@code kid}) within the owning store, or
+     * {@code null} when unspecified.
+     */
+    @Nullable String getKid();
 
     /**
-     * Hydrate this instance from an immutable {@link JwkEntry} snapshot.
-     * Used by {@link JwkManageService#createJwk(JwkEntry)} and
-     * {@link JwkManageService#updateJwk(JwkEntry)} adapters so the same
-     * persistence entity can be reused for create/update flows.
+     * RFC 7517 key type ({@code kty}, e.g. {@code "oct"}, {@code "RSA"},
+     * {@code "EC"}), or {@code null} when unspecified.
+     */
+    @Nullable String getKty();
+
+    /**
+     * JWA algorithm identifier ({@code alg}, e.g. {@code "A256GCM"},
+     * {@code "RS256"}, {@code "ES256"}), or {@code null} when unspecified.
+     */
+    @Nullable String getAlg();
+
+    /**
+     * RFC 7517 intended key use ({@code use}, e.g. {@code "enc"},
+     * {@code "sig"}), or {@code null} when unspecified.
+     */
+    @Nullable String getUse();
+
+    /**
+     * Issued-at timestamp ({@code iat}), or {@code null} when unspecified.
+     */
+    @Nullable Instant getIat();
+
+    /**
+     * Whether the persisted JWK carries private or symmetric secret key
+     * material, or {@code null} when unspecified.
+     */
+    @Nullable Boolean getHasPrivate();
+
+    /**
+     * Lifecycle availability status, or {@code null} when unspecified.
+     */
+    @Nullable JwkStatus getStatus();
+
+    /**
+     * Hydrates this DTO's non-secret metadata from an immutable
+     * {@link JwkEntry} snapshot, deliberately omitting private/secret key
+     * material.
      */
     void reloadJwkEntry(JwkEntry jwkEntry);
 }

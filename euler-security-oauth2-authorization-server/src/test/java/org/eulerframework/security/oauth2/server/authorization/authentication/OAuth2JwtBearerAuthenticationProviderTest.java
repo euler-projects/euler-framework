@@ -42,7 +42,7 @@ import org.eulerframework.security.oauth2.core.EulerClientAuthenticationMethod;
 import org.eulerframework.security.oauth2.core.EulerClientAttestationProof;
 import org.eulerframework.security.provisioning.jit.JitProvisioningPolicy;
 import org.eulerframework.security.provisioning.jit.JitProvisioningPolicyResolver;
-import org.eulerframework.security.util.JwkUtils;
+import org.eulerframework.security.jwk.JwkUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

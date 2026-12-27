@@ -23,6 +23,8 @@ import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.DirectDecrypter;
 import com.nimbusds.jose.crypto.DirectEncrypter;
+import org.eulerframework.security.jwk.JwkEntry;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -70,7 +72,7 @@ public final class JweDataCipher implements KeyedDataCipher {
 
     private final EncryptionMethod encryptionMethod;
     private final int expectedKeyLengthBytes;
-    private final KeyRepository keys;
+    private final JwkRepository keys;
     private final @Nullable Supplier<String> encryptionKidSupplier;
 
     /**
@@ -79,7 +81,7 @@ public final class JweDataCipher implements KeyedDataCipher {
      * inside {@link DelegatingDataCipher}, which invokes
      * {@link #encrypt(String, String)}).
      */
-    public JweDataCipher(KeyRepository keys) {
+    public JweDataCipher(JwkRepository keys) {
         this(EncryptionMethod.A256GCM, keys, (Supplier<String>) null);
     }
 
@@ -88,7 +90,7 @@ public final class JweDataCipher implements KeyedDataCipher {
      * {@link EncryptionMethod} without a bound default {@code encryptionKid}
      * (intended for registration inside {@link DelegatingDataCipher}).
      */
-    public JweDataCipher(EncryptionMethod encryptionMethod, KeyRepository keys) {
+    public JweDataCipher(EncryptionMethod encryptionMethod, JwkRepository keys) {
         this(encryptionMethod, keys, (Supplier<String>) null);
     }
 
@@ -97,7 +99,7 @@ public final class JweDataCipher implements KeyedDataCipher {
      * {@link EncryptionMethod#A256GCM} bound to a fixed {@code encryptionKid}
      * for {@link #encrypt(String)}.
      */
-    public JweDataCipher(KeyRepository keys, String encryptionKid) {
+    public JweDataCipher(JwkRepository keys, String encryptionKid) {
         this(EncryptionMethod.A256GCM, keys, encryptionKid);
     }
 
@@ -106,7 +108,7 @@ public final class JweDataCipher implements KeyedDataCipher {
      * {@link EncryptionMethod} bound to a fixed {@code encryptionKid} for
      * {@link #encrypt(String)}.
      */
-    public JweDataCipher(EncryptionMethod encryptionMethod, KeyRepository keys, String encryptionKid) {
+    public JweDataCipher(EncryptionMethod encryptionMethod, JwkRepository keys, String encryptionKid) {
         this(encryptionMethod, keys, () -> encryptionKid);
         Assert.hasText(encryptionKid, "encryptionKid must not be blank");
     }
@@ -117,7 +119,7 @@ public final class JweDataCipher implements KeyedDataCipher {
      * consulted by {@link #encrypt(String)}.
      */
     public JweDataCipher(EncryptionMethod encryptionMethod,
-                         KeyRepository keys,
+                         JwkRepository keys,
                          @Nullable Supplier<String> encryptionKidSupplier) {
         this.encryptionMethod = Objects.requireNonNull(encryptionMethod, "encryptionMethod must not be null");
         this.keys = Objects.requireNonNull(keys, "keys must not be null");
@@ -149,15 +151,19 @@ public final class JweDataCipher implements KeyedDataCipher {
     public String encrypt(String plaintext, String kid) {
         Assert.notNull(plaintext, "plaintext must not be null");
         Assert.hasText(kid, "kid must not be blank");
-        KeyEntry entry = this.keys.getKey(this.encryptionMethod.getName(), kid);
-        assertKeyLength(entry);
+        JwkEntry entry = this.keys.getJwk(this.encryptionMethod.getName(), kid);
+        if (!entry.isActive()) {
+            throw new IllegalStateException("Key '" + kid + "' (algorithm '"
+                    + entry.alg() + "') is " + entry.status() + " and cannot be used for new encryptions");
+        }
+        byte[] material = extractMaterial(entry);
 
         JWEHeader header = new JWEHeader.Builder(JWEAlgorithm.DIR, this.encryptionMethod)
                 .keyID(entry.kid())
                 .build();
         JWEObject jweObject = new JWEObject(header, new Payload(plaintext.getBytes(StandardCharsets.UTF_8)));
         try {
-            jweObject.encrypt(new DirectEncrypter(entry.material()));
+            jweObject.encrypt(new DirectEncrypter(material));
         }
         catch (JOSEException ex) {
             throw new IllegalStateException("JWE encryption failed (enc=" + this.encryptionMethod.getName()
@@ -191,10 +197,10 @@ public final class JweDataCipher implements KeyedDataCipher {
             throw new IllegalStateException("JWE header missing required 'kid'");
         }
 
-        KeyEntry entry = this.keys.getKey(this.encryptionMethod.getName(), kid);
-        assertKeyLength(entry);
+        JwkEntry entry = this.keys.getJwk(this.encryptionMethod.getName(), kid);
+        byte[] material = extractMaterial(entry);
         try {
-            jweObject.decrypt(new DirectDecrypter(entry.material()));
+            jweObject.decrypt(new DirectDecrypter(material));
         }
         catch (JOSEException ex) {
             throw new IllegalStateException("JWE decryption failed (enc=" + this.encryptionMethod.getName()
@@ -204,11 +210,13 @@ public final class JweDataCipher implements KeyedDataCipher {
         return bytes == null ? "" : new String(bytes, StandardCharsets.UTF_8);
     }
 
-    private void assertKeyLength(KeyEntry entry) {
-        if (entry.material().length != this.expectedKeyLengthBytes) {
+    private byte[] extractMaterial(JwkEntry entry) {
+        byte[] material = entry.material();
+        if (material.length != this.expectedKeyLengthBytes) {
             throw new IllegalStateException("JWE enc '" + this.encryptionMethod.getName()
                     + "' expects " + this.expectedKeyLengthBytes + "-byte key material, got "
-                    + entry.material().length + " (kid=" + entry.kid() + ")");
+                    + material.length + " (kid=" + entry.kid() + ")");
         }
+        return material;
     }
 }

@@ -15,75 +15,157 @@
  */
 package org.eulerframework.security.jwk;
 
+import com.nimbusds.jose.jwk.JWK;
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 /**
- * Lifecycle-aware facade for the JWK subsystem. Implementations own the
- * persistent store and enforce the allowed {@link JwkStatus} transitions;
- * {@link JwkRepository} implementations that back onto this service
- * translate their upsert contract into strict {@code create} / {@code update}
- * calls here.
+ * Unified lifecycle-aware management service for persistent RFC 7517 JWKs
+ * (symmetric DEKs and asymmetric signing/encryption keys), aligned with
+ * {@code EulerOAuth2ClientService}.
  *
- * <p>Implementations MUST be thread-safe. The wider framework assumes
- * {@code getFingerprint()} is cheap enough to be polled by
- * {@link org.eulerframework.security.jwk.source.ManagedJwkSource} before
- * every reload attempt.
+ * <h2>Model separation</h2>
+ * <ul>
+ *   <li>{@link ManagedJwk} (and its pure-POJO implementation
+ *       {@link DefaultManagedJwk}) is the management and web-layer DTO carrying
+ *       only non-secret JWK metadata ({@code kid}, {@code kty}, {@code alg},
+ *       {@code use}, {@code iat}, {@code hasPrivate}, {@code status}).</li>
+ *   <li>Public-only reads ({@link #loadPublicJwkByKid(String)},
+ *       {@link #listPublicJwks()}) read only plaintext {@code public_jwk}
+ *       material without decrypting or loading private keys into memory.</li>
+ *   <li>{@link JwkEntry} is the internal runtime snapshot holding the full
+ *       Nimbus {@code JWK} (including private/secret material), consumed
+ *       exclusively by bootstrap seeding / server-side key import
+ *       ({@link #createJwk(JwkEntry)}, {@link #updateJwk(JwkEntry)}) and the
+ *       {@link ManagedJwkRepository} runtime bridge
+ *       ({@link #loadJwkEntryByKid(String)},
+ *       {@link #listJwkEntriesByStatus(JwkStatus)},
+ *       {@link #listJwkEntries()}).</li>
+ * </ul>
  */
 public interface JwkManageService {
 
     /**
-     * Create a new JWK from a framework-level {@link JwkEntry}. Convenience
-     * overload that wraps the entry into the implementation's
-     * {@link ManagedJwk} before delegating to {@link #createJwk(ManagedJwk)}.
+     * Persists a fully-assembled internal {@link JwkEntry} (for example during
+     * bootstrap seeding or server-side asymmetric JWK generation).
+     *
+     * @param entry internal {@link JwkEntry} carrying full JWK material
+     * @return the persisted non-secret {@link ManagedJwk} metadata DTO
+     * @throws KeyAlreadyExistsException if {@code entry.kid()} already exists
      */
     ManagedJwk createJwk(JwkEntry entry);
 
     /**
-     * Persist a brand new {@link ManagedJwk}. The {@code kid} MUST be unique
-     * within the store; conflicting {@code kid} values MUST be rejected.
+     * Loads a JWK's non-secret metadata DTO by its globally unique {@code kid}
+     * without decrypting key material, or returns {@code null} when not found.
      */
-    ManagedJwk createJwk(ManagedJwk managedJwk);
+    @Nullable ManagedJwk loadJwkByKid(String kid);
 
     /**
-     * Look up the JWK with the supplied {@code kid}. Returns {@code null}
-     * when the entry does not exist.
+     * Lists stored JWK metadata DTOs without decrypting key material,
+     * optionally filtered by algorithm identifier (case-insensitive). When
+     * {@code alg} is {@code null} or blank, keys across all algorithms are
+     * returned.
      */
-    ManagedJwk getJwk(String kid);
+    List<ManagedJwk> listJwks(@Nullable String alg);
 
-    /** Return every known JWK, in an unspecified order. */
-    List<ManagedJwk> listJwks();
+    /**
+     * Convenience overload returning all stored JWK metadata DTOs across all
+     * algorithms without decrypting key material.
+     */
+    default List<ManagedJwk> listJwks() {
+        return listJwks(null);
+    }
 
-    /** Full-replacement update from a framework-level {@link JwkEntry}. */
+    /**
+     * Loads the public-only {@link JWK} ({@code !jwk.isPrivate()}) for
+     * {@code kid} directly from the plaintext {@code public_jwk} column without
+     * loading or decrypting private key material; returns {@code null} when not
+     * found, when {@link JwkStatus#RETIRED}, or when the key has no public
+     * half (e.g. symmetric {@code kty=oct}).
+     */
+    @Nullable JWK loadPublicJwkByKid(String kid);
+
+    /**
+     * Lists public-only {@link JWK}s ({@code !jwk.isPrivate()}) for all
+     * non-{@link JwkStatus#RETIRED} entries carrying asymmetric public key
+     * material, without loading or decrypting private keys into memory.
+     */
+    List<JWK> listPublicJwks();
+
+    /**
+     * Loads the internal runtime {@link JwkEntry} snapshot (including unwrapped
+     * {@code JWK} material) by its globally unique {@code kid} regardless of
+     * {@link JwkStatus}, or returns {@code null} when not found.
+     *
+     * <p>Reserved for {@link ManagedJwkRepository} runtime bridging rather than
+     * web-layer interaction.
+     */
+    @Nullable JwkEntry loadJwkEntryByKid(String kid);
+
+    /**
+     * Loads internal runtime {@link JwkEntry} snapshots (including unwrapped
+     * {@code JWK} material) strictly for entries matching {@code status},
+     * avoiding decrypting private keys in other lifecycle states.
+     */
+    List<JwkEntry> listJwkEntriesByStatus(JwkStatus status);
+
+    /**
+     * Loads all internal runtime {@link JwkEntry} snapshots (including
+     * unwrapped {@code JWK} material) across all {@link JwkStatus} values.
+     */
+    List<JwkEntry> listJwkEntries();
+
+    /**
+     * Updates an existing JWK using full-overwrite semantics on its mutable
+     * management metadata ({@link ManagedJwk#getStatus() status}), mirroring
+     * HTTP {@code PUT}. Key material and {@code alg} are immutable.
+     *
+     * @throws KeyNotFoundException               if {@code jwk.getKid()} does not exist
+     * @throws IllegalKeyStateTransitionException if the requested transition violates lifecycle invariants
+     */
+    void updateJwk(ManagedJwk jwk);
+
+    /**
+     * Full-replacement update from an internal {@link JwkEntry} snapshot
+     * (replacing both key material and metadata), used by bootstrap upsert
+     * flows.
+     *
+     * @throws KeyNotFoundException if {@code entry.kid()} does not exist
+     */
     void updateJwk(JwkEntry entry);
 
     /**
-     * Full-replacement update: every mutable field on the supplied
-     * {@link ManagedJwk} overwrites the persisted row. Unknown {@code kid}
-     * MUST be rejected.
+     * Updates an existing JWK using patch semantics (mirroring HTTP
+     * {@code PATCH}): only fields carrying a non-{@code null} value on
+     * {@code jwk} ({@link ManagedJwk#getStatus() status}) are applied;
+     * {@code null} fields leave the persisted state unchanged.
+     *
+     * @throws KeyNotFoundException               if {@code jwk.getKid()} does not exist
+     * @throws IllegalKeyStateTransitionException if the requested transition violates lifecycle invariants
      */
-    void updateJwk(ManagedJwk managedJwk);
+    void patchJwk(ManagedJwk jwk);
 
     /**
-     * Partial update: only non-{@code null} fields on the supplied
-     * {@link ManagedJwk} are applied. Typically used by admin PATCH
-     * endpoints to flip the lifecycle status in isolation.
+     * Permanently deletes the JWK identified by {@code kid}.
+     *
+     * @throws KeyNotFoundException               if {@code kid} does not exist
+     * @throws IllegalKeyStateTransitionException if the key's current lifecycle state forbids deletion
      */
-    void patchJwk(ManagedJwk managedJwk);
-
-    /** Remove the entry identified by {@code kid}; unknown values MUST fail fast. */
     void deleteJwk(String kid);
 
     /**
-     * Stable fingerprint of the current store. Equal fingerprints imply an
-     * unchanged {@link ManagedJwkSource} snapshot and let reloads short-
-     * circuit the rebuild.
+     * Stable aggregate SHA-256 fingerprint of the current store, computed
+     * without decrypting key material.
      */
     String getFingerprint();
 
     /**
-     * Explicitly re-wraps all persisted JWKs whose encrypted envelope is not
-     * yet protected by the current active Master Key (KEK), migrating them
-     * onto the active KEK without altering JWK material or fingerprints.
+     * Explicitly re-wraps all persisted JWKs whose encrypted {@code jwk}
+     * envelope is not yet protected by the current active Master Key (KEK),
+     * migrating them onto the active KEK without altering JWK material or
+     * fingerprints. Public-only rows ({@code jwk IS NULL}) are skipped.
      *
      * @return the number of persisted JWKs that were re-wrapped
      */

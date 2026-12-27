@@ -15,25 +15,51 @@
  */
 package org.eulerframework.security.jwk;
 
-import com.nimbusds.jose.jwk.JWK;
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
+import java.time.Instant;
+import java.util.Objects;
+
 /**
- * Default pure-POJO implementation of {@link ManagedJwk}, decoupled from any
- * persistence framework.
+ * Default pure-POJO implementation of {@link ManagedJwk}, safe for JSON
+ * serialization and web-layer interaction because it carries only non-secret
+ * JWK metadata.
  */
 public class DefaultManagedJwk implements ManagedJwk {
 
-    private String kid;
-    private JWK jwk;
-    private JwkStatus status;
+    private @Nullable String kid;
+    private @Nullable String kty;
+    private @Nullable String alg;
+    private @Nullable String use;
+    private @Nullable Instant iat;
+    private @Nullable Boolean hasPrivate;
+    private @Nullable JwkStatus status;
 
     public DefaultManagedJwk() {
     }
 
-    public DefaultManagedJwk(String kid, JWK jwk, JwkStatus status) {
+    public DefaultManagedJwk(@Nullable String alg,
+                             @Nullable String kid,
+                             @Nullable JwkStatus status) {
+        this.alg = alg;
         this.kid = kid;
-        this.jwk = jwk;
+        this.status = status;
+    }
+
+    public DefaultManagedJwk(@Nullable String kid,
+                             @Nullable String kty,
+                             @Nullable String alg,
+                             @Nullable String use,
+                             @Nullable Instant iat,
+                             @Nullable Boolean hasPrivate,
+                             @Nullable JwkStatus status) {
+        this.kid = kid;
+        this.kty = kty;
+        this.alg = alg;
+        this.use = use;
+        this.iat = iat;
+        this.hasPrivate = hasPrivate;
         this.status = status;
     }
 
@@ -45,29 +71,65 @@ public class DefaultManagedJwk implements ManagedJwk {
     }
 
     @Override
-    public String getKid() {
+    public @Nullable String getKid() {
         return this.kid;
     }
 
-    public void setKid(String kid) {
+    public void setKid(@Nullable String kid) {
         this.kid = kid;
     }
 
     @Override
-    public JWK getJwk() {
-        return this.jwk;
+    public @Nullable String getKty() {
+        return this.kty;
     }
 
-    public void setJwk(JWK jwk) {
-        this.jwk = jwk;
+    public void setKty(@Nullable String kty) {
+        this.kty = kty;
     }
 
     @Override
-    public JwkStatus getStatus() {
+    public @Nullable String getAlg() {
+        return this.alg;
+    }
+
+    public void setAlg(@Nullable String alg) {
+        this.alg = alg;
+    }
+
+    @Override
+    public @Nullable String getUse() {
+        return this.use;
+    }
+
+    public void setUse(@Nullable String use) {
+        this.use = use;
+    }
+
+    @Override
+    public @Nullable Instant getIat() {
+        return this.iat;
+    }
+
+    public void setIat(@Nullable Instant iat) {
+        this.iat = iat;
+    }
+
+    @Override
+    public @Nullable Boolean getHasPrivate() {
+        return this.hasPrivate;
+    }
+
+    public void setHasPrivate(@Nullable Boolean hasPrivate) {
+        this.hasPrivate = hasPrivate;
+    }
+
+    @Override
+    public @Nullable JwkStatus getStatus() {
         return this.status;
     }
 
-    public void setStatus(JwkStatus status) {
+    public void setStatus(@Nullable JwkStatus status) {
         this.status = status;
     }
 
@@ -75,14 +137,43 @@ public class DefaultManagedJwk implements ManagedJwk {
     public void reloadJwkEntry(JwkEntry jwkEntry) {
         Assert.notNull(jwkEntry, "jwkEntry must not be null");
         this.kid = jwkEntry.kid();
-        this.jwk = jwkEntry.jwk();
+        this.kty = jwkEntry.kty();
+        this.alg = jwkEntry.alg();
+        this.use = jwkEntry.keyUse();
+        this.iat = jwkEntry.iat();
+        this.hasPrivate = jwkEntry.hasPrivateKey();
         this.status = jwkEntry.status();
+    }
+
+    @Override
+    public boolean equals(@Nullable Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof DefaultManagedJwk that)) {
+            return false;
+        }
+        return Objects.equals(this.kid, that.kid)
+                && Objects.equals(this.kty, that.kty)
+                && Objects.equals(this.alg, that.alg)
+                && Objects.equals(this.use, that.use)
+                && Objects.equals(this.iat, that.iat)
+                && Objects.equals(this.hasPrivate, that.hasPrivate)
+                && this.status == that.status;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.kid, this.kty, this.alg, this.use, this.iat, this.hasPrivate, this.status);
     }
 
     @Override
     public String toString() {
         return "DefaultManagedJwk{kid=" + this.kid
+                + ", kty=" + this.kty
+                + ", alg=" + this.alg
+                + ", use=" + this.use
                 + ", status=" + this.status
-                + ", hasPrivate=" + (this.jwk != null && this.jwk.isPrivate()) + '}';
+                + ", hasPrivate=" + this.hasPrivate + '}';
     }
 }

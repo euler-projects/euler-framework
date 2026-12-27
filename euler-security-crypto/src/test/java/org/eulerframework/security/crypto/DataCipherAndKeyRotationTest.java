@@ -24,19 +24,17 @@ import com.nimbusds.jose.JWEObject;
 import com.nimbusds.jose.PlainObject;
 import com.nimbusds.jose.crypto.DirectDecrypter;
 import com.nimbusds.jose.util.Base64URL;
+import org.eulerframework.security.jwk.InMemoryJwkRepository;
+import org.eulerframework.security.jwk.JwkRepository;
+import org.eulerframework.security.jwk.JwkStatus;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
+import org.springframework.security.crypto.keygen.KeyGenerators;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.PosixFileAttributeView;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
@@ -49,12 +47,12 @@ class DataCipherAndKeyRotationTest {
 
     @Test
     void jweDataCipherDecouplesKeyRepositoryFromConsumerEncryptionKidAndProtectsAad() throws Exception {
-        byte[] keyV1 = KeyMaterialLoader.generateKey();
-        byte[] keyV2 = KeyMaterialLoader.generateKey();
-        byte[] webhookKey = KeyMaterialLoader.generateKey();
+        byte[] keyV1 = KeyGenerators.secureRandom(32).generateKey();
+        byte[] keyV2 = KeyGenerators.secureRandom(32).generateKey();
+        byte[] webhookKey = KeyGenerators.secureRandom(32).generateKey();
 
-        // Single shared KeyRepository holds multiple ACTIVE A256GCM keys with zero primary coupling
-        KeyRepository sharedRepo = InMemoryKeyRepository.builder()
+        // Single shared JwkRepository holds multiple ACTIVE A256GCM keys with zero primary coupling
+        JwkRepository sharedRepo = InMemoryJwkRepository.builder()
                 .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", keyV1)
                 .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k2", keyV2)
                 .addKey(JweDataCipher.DEFAULT_ALGORITHM, "webhook-01", webhookKey)
@@ -127,12 +125,12 @@ class DataCipherAndKeyRotationTest {
 
     @Test
     void delegatingDataCipherSwitchesPolicyDynamicallyAndDecryptsJoseAndLegacyV1Envelopes() throws Exception {
-        byte[] sharedAes256Key = KeyMaterialLoader.generateKey(32);
-        byte[] secondAes256Key = KeyMaterialLoader.generateKey(32);
-        byte[] aes128Key = KeyMaterialLoader.generateKey(16);
-        byte[] cbcHs512Key = KeyMaterialLoader.generateKey(64);
+        byte[] sharedAes256Key = KeyGenerators.secureRandom(32).generateKey();
+        byte[] secondAes256Key = KeyGenerators.secureRandom(32).generateKey();
+        byte[] aes128Key = KeyGenerators.secureRandom(16).generateKey();
+        byte[] cbcHs512Key = KeyGenerators.secureRandom(64).generateKey();
 
-        KeyRepository keys = InMemoryKeyRepository.builder()
+        JwkRepository keys = InMemoryJwkRepository.builder()
                 .addKey("A256GCM", "euler-00", sharedAes256Key)
                 .addKey("A256GCM", "euler-01", secondAes256Key)
                 .addKey("A128GCM", "aes128-01", aes128Key)
@@ -199,29 +197,29 @@ class DataCipherAndKeyRotationTest {
     }
 
     @Test
-    void keyMaterialLoaderLoadsStrictKeyFileAndSupportsMultiLengthDerivation(@TempDir Path tempDir) throws IOException {
-        byte[] generated = KeyMaterialLoader.generateKey();
-        assertThat(generated).hasSize(32);
+    void deprecatedKeyCanDecryptHistoricalCiphertextButCannotEncryptNewData() {
+        byte[] keyBytes = KeyGenerators.secureRandom(32).generateKey();
+        JwkRepository activeRepo = InMemoryJwkRepository.builder()
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.ACTIVE)
+                .build();
+        String historicalCt = new JweDataCipher(activeRepo, "k-rot").encrypt("legacy-secret");
 
-        Path keyFile = tempDir.resolve("aes.key");
-        Files.write(keyFile, generated);
+        JwkRepository deprecatedRepo = InMemoryJwkRepository.builder()
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.DEPRECATED)
+                .build();
+        JweDataCipher deprecatedCipher = new JweDataCipher(deprecatedRepo, "k-rot");
 
-        PosixFileAttributeView posix = Files.getFileAttributeView(keyFile, PosixFileAttributeView.class);
-        if (posix != null) {
-            Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-r--r--"));
-            assertThatThrownBy(() -> KeyMaterialLoader.loadFromKeyFile(keyFile))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("0600");
+        assertThat(deprecatedCipher.decrypt(historicalCt)).isEqualTo("legacy-secret");
+        assertThatThrownBy(() -> deprecatedCipher.encrypt("new-secret"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("DEPRECATED");
 
-            Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-------"));
-        }
-
-        byte[] loaded = KeyMaterialLoader.loadFromKeyFile(keyFile);
-        assertThat(loaded).containsExactly(generated);
-
-        // Verify JWA key length resolution for A128GCM (16B) and A256CBC-HS512 (64B)
-        assertThat(KeyMaterialLoader.load("A128GCM", "k16", null, Map.of("passphrase", "dev"))).hasSize(16);
-        assertThat(KeyMaterialLoader.load("A256CBC-HS512", "k64", null, Map.of("passphrase", "dev"))).hasSize(64);
+        JwkRepository retiredRepo = InMemoryJwkRepository.builder()
+                .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.RETIRED)
+                .build();
+        assertThatThrownBy(() -> new JweDataCipher(retiredRepo, "k-rot").decrypt(historicalCt))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RETIRED");
     }
 
     private static String buildHistoricalV1AesGcmEnvelope(String kid, byte[] key32, String plaintext) throws Exception {

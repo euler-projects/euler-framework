@@ -24,7 +24,7 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.eulerframework.security.authentication.ChallengeService;
 import org.eulerframework.security.authentication.GeneratedChallenge;
 import org.eulerframework.security.authentication.appattest.apple.AppleAppAttestValidationService;
-import org.eulerframework.security.util.JwkUtils;
+import org.eulerframework.security.jwk.JwkUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;

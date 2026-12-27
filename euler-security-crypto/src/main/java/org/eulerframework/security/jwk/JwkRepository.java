@@ -15,46 +15,105 @@
  */
 package org.eulerframework.security.jwk;
 
+import com.nimbusds.jose.jwk.JWK;
+import org.jspecify.annotations.Nullable;
+import org.springframework.util.Assert;
+
 import java.util.List;
 
 /**
- * Data source of JWK material. The repository is stateless and caches nothing;
- * every {@link #load()} call MUST reflect the latest underlying state.
- * The calling frequency is driven by the management layer (startup warm-up
- * plus admin-triggered reload paths).
+ * Read-only runtime lookup SPI for managed RFC 7517 JWKs (symmetric
+ * {@code kty=oct} and asymmetric {@code RSA/EC/OKP}).
  *
- * <p>{@link #save(JwkEntry)} is offered as an upsert contract to simplify
- * bootstrap seeding (the autoconfigure layer iterates over pre-configured
- * entries and calls {@code save} per entry, remaining race-safe and
- * idempotent across restarts). Higher-level lifecycle semantics (status
- * transitions, physical deletion, key generation) are owned by
- * {@code JwkManageService}; the persistent bridge implementation dispatches
- * {@code save} into the service's strict CRUDL methods
- * ({@code createKey} / {@code updateKey}) rather than exposing a raw upsert
- * on the service itself.
+ * <p>Key identifiers ({@code kid}) are globally unique within a repository
+ * instance. Different business domains (such as data encryption vs. OAuth2 JWT
+ * signing) instantiate separate {@code JwkRepository} instances backed by their
+ * own isolated storage tables.
+ *
+ * <h2>Consumption patterns</h2>
+ * <ul>
+ *   <li><b>Point lookup by {@code kid}</b> ({@link #getJwk(String)},
+ *       {@link #getJwk(String, String)}) &mdash; used on hot encryption,
+ *       decryption, and KEK unwrap paths (e.g. {@code JweDataCipher},
+ *       {@code JweJwkProtector}).</li>
+ *   <li><b>Public-only reads</b> ({@link #getPublicJwk(String)},
+ *       {@link #loadPublicJwks()}) &mdash; read only public key material without
+ *       loading or decrypting private keys into memory.</li>
+ *   <li><b>Scoped full-entry loads &amp; fingerprint short-circuit</b>
+ *       ({@link #loadByStatus(JwkStatus)}, {@link #loadAll()},
+ *       {@link #fingerprint()}) &mdash; used by
+ *       {@link org.eulerframework.security.jwk.source.ManagedJwkSource} so
+ *       only {@link JwkStatus#ACTIVE} signing keys ever have their private
+ *       material decrypted into memory.</li>
+ * </ul>
  */
 public interface JwkRepository {
 
     /**
-     * Return all currently known JWK entries (any lifecycle {@link JwkStatus}).
-     * Ordering is unspecified. Implementations must not cache across calls.
+     * Returns the runtime-usable ({@link JwkEntry#canDecrypt()}, i.e.
+     * {@link JwkStatus#ACTIVE} or {@link JwkStatus#DEPRECATED}) JWK identified
+     * by its globally unique {@code kid}.
      *
-     * @return immutable snapshot of every persisted entry
+     * <p>Throws {@link IllegalStateException} when no such key is registered or
+     * when the key is not eligible for cryptographic use (for example
+     * {@link JwkStatus#RETIRED}, {@link JwkStatus#PENDING}, or outside its
+     * {@code nbf}/{@code exp} window). Callers performing new writes
+     * (encryption or signing) MUST additionally assert
+     * {@link JwkEntry#isActive()} (and {@link JwkEntry#hasPrivateKey()} when
+     * private/secret material is required).
      */
-    List<JwkEntry> load();
+    JwkEntry getJwk(String kid);
 
     /**
-     * Upsert an entry into the store. Implementations that target
-     * persistent backends typically delegate the decision (create vs.
-     * update) to the wrapping {@link JwkManageService} so this method stays
-     * race-safe and idempotent across restarts.
+     * Returns the runtime-usable JWK identified by {@code kid} and verifies
+     * that its algorithm matches {@code expectedAlg} (case-insensitively),
+     * preventing cross-algorithm key confusion.
      */
-    void save(JwkEntry entry);
+    default JwkEntry getJwk(String expectedAlg, String kid) {
+        Assert.hasText(expectedAlg, "expectedAlg must not be blank");
+        JwkEntry entry = getJwk(kid);
+        if (!entry.alg().equalsIgnoreCase(expectedAlg)) {
+            throw new IllegalStateException("Key '" + kid + "' belongs to algorithm '"
+                    + entry.alg() + "', expected '" + expectedAlg + "'");
+        }
+        return entry;
+    }
 
     /**
-     * Return a stable fingerprint over the current store state. Callers use
-     * fingerprint equality to short-circuit {@link #load()} and downstream
-     * cache rebuilds when nothing has changed.
+     * Returns the public-only {@link JWK} ({@code !jwk.isPrivate()}) for
+     * {@code kid} when the key exists, is not {@link JwkStatus#RETIRED} or
+     * expired, and carries asymmetric public key material; returns {@code null}
+     * otherwise (including for symmetric {@code kty=oct} keys).
+     *
+     * <p>Implementations MUST NOT load or decrypt private key material to serve
+     * this method.
+     */
+    @Nullable JWK getPublicJwk(String kid);
+
+    /**
+     * Returns public-only {@link JWK}s ({@code !jwk.isPrivate()}) for all
+     * non-{@link JwkStatus#RETIRED} entries carrying asymmetric public key
+     * material, without loading or decrypting private keys into memory.
+     */
+    List<JWK> loadPublicJwks();
+
+    /**
+     * Returns an immutable snapshot of full {@link JwkEntry} instances matching
+     * {@code status} (for example {@link JwkStatus#ACTIVE} for signing views),
+     * avoiding decrypting private material of keys in other states.
+     */
+    List<JwkEntry> loadByStatus(JwkStatus status);
+
+    /**
+     * Returns an immutable snapshot of all currently known JWK entries across
+     * all lifecycle {@link JwkStatus} values. Ordering is unspecified.
+     */
+    List<JwkEntry> loadAll();
+
+    /**
+     * Returns a stable aggregate SHA-256 fingerprint over the current store
+     * state so full-set consumers (such as {@code ManagedJwkSource}) can
+     * short-circuit rebuilds when nothing has changed.
      */
     String fingerprint();
 }

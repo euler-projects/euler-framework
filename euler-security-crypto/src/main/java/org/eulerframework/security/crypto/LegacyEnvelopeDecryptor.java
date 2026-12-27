@@ -17,6 +17,8 @@ package org.eulerframework.security.crypto;
 
 import com.nimbusds.jose.EncryptionMethod;
 import com.nimbusds.jose.util.JSONObjectUtils;
+import org.eulerframework.security.jwk.JwkEntry;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
@@ -63,10 +65,10 @@ final class LegacyEnvelopeDecryptor {
     record LegacyEnvelope(int version, String algorithmId, @Nullable String kid, List<byte[]> bodyParts) {
     }
 
-    private final @Nullable KeyRepository keyRepository;
+    private final @Nullable JwkRepository jwkRepository;
 
-    LegacyEnvelopeDecryptor(@Nullable KeyRepository keyRepository) {
-        this.keyRepository = keyRepository;
+    LegacyEnvelopeDecryptor(@Nullable JwkRepository jwkRepository) {
+        this.jwkRepository = jwkRepository;
     }
 
     String decrypt(String legacyEnvelopeText) {
@@ -79,9 +81,9 @@ final class LegacyEnvelopeDecryptor {
             return new String(envelope.bodyParts().getFirst(), StandardCharsets.UTF_8);
         }
         if (LEGACY_AES_256_GCM.equalsIgnoreCase(envelope.algorithmId())) {
-            if (this.keyRepository == null) {
+            if (this.jwkRepository == null) {
                 throw new IllegalStateException(
-                        "Cannot decrypt legacy AES-256-GCM envelope without a KeyRepository");
+                        "Cannot decrypt legacy AES-256-GCM envelope without a JwkRepository");
             }
             String kid = envelope.kid();
             Assert.hasText(kid, "Legacy AES-256-GCM envelope missing kid");
@@ -96,15 +98,16 @@ final class LegacyEnvelopeDecryptor {
                         + IV_LENGTH + ", got " + iv.length);
             }
             // The same 32-byte AES-256 key is now registered under standard JWA name "A256GCM"
-            KeyEntry entry = this.keyRepository.getKey(EncryptionMethod.A256GCM.getName(), kid);
-            if (entry.material().length != AES_256_KEY_LENGTH_BYTES) {
+            JwkEntry entry = this.jwkRepository.getJwk(EncryptionMethod.A256GCM.getName(), kid);
+            byte[] material = entry.material();
+            if (material.length != AES_256_KEY_LENGTH_BYTES) {
                 throw new IllegalStateException("Legacy AES-256-GCM expects 32-byte key material, got "
-                        + entry.material().length + " (kid=" + kid + ")");
+                        + material.length + " (kid=" + kid + ")");
             }
             try {
                 Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
                 cipher.init(Cipher.DECRYPT_MODE,
-                        new SecretKeySpec(entry.material(), KEY_ALGORITHM),
+                        new SecretKeySpec(material, KEY_ALGORITHM),
                         new GCMParameterSpec(TAG_LENGTH_BITS, iv));
                 byte[] plaintext = cipher.doFinal(ctWithTag);
                 return new String(plaintext, StandardCharsets.UTF_8);

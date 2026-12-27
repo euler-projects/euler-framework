@@ -19,15 +19,19 @@ import com.nimbusds.jose.EncryptionMethod;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.security.crypto.keygen.KeyGenerators;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.util.Assert;
+import org.springframework.util.ResourceUtils;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
@@ -38,18 +42,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Helper for turning filesystem- or passphrase-based key sources into raw key
- * material suitable for {@link KeyEntry#material()}.
- *
- * <h2>Sources</h2>
- * <ul>
- *   <li>{@link #loadFromKeyFile(Path, int)} — production-recommended. The file
- *       MUST contain the exact byte length required by the algorithm (32 bytes
- *       for {@code A256GCM}) and have POSIX permissions {@code 0600}.</li>
- *   <li>{@link #deriveFromPassphrase(char[], int)} — development only. Derives
- *       key bytes deterministically via SHA-256 (or SHA-512 for 48/64-byte
- *       CBC-HMAC keys).</li>
- * </ul>
+ * Helper for loading raw symmetric key material from a Spring {@link Resource}
+ * ({@code file:...}, {@code classpath:...}, or plain filesystem path) or a
+ * development-only passphrase.
  */
 public final class KeyMaterialLoader {
 
@@ -65,19 +60,23 @@ public final class KeyMaterialLoader {
     }
 
     /**
-     * Load key material for {@code alg} using a top-level {@code keyFile} path
-     * (takes precedence) or {@code properties.passphrase} (development only).
+     * Load symmetric key material for {@code alg} using a {@code keyFile}
+     * location resolved via {@code resourceLoader} (honouring {@code file:...},
+     * {@code classpath:...}, and plain filesystem paths; takes precedence) or
+     * {@code properties.passphrase} (development only).
      */
     public static byte[] load(String alg,
                               String kid,
                               @Nullable String keyFile,
-                              @Nullable Map<String, String> properties) {
+                              @Nullable Map<String, String> properties,
+                              @Nullable ResourceLoader resourceLoader) {
         Assert.hasText(alg, "alg must not be blank");
         Assert.hasText(kid, "kid must not be blank");
         int expectedBytes = resolveExpectedKeyLengthBytes(alg);
 
         if (StringUtils.hasText(keyFile)) {
-            return loadFromKeyFile(Paths.get(keyFile), expectedBytes);
+            Resource resource = resolveResource(keyFile, resourceLoader);
+            return loadFromKeyResource(resource, expectedBytes);
         }
         if (properties != null) {
             String passphrase = properties.get("passphrase");
@@ -91,53 +90,54 @@ public final class KeyMaterialLoader {
     }
 
     /**
-     * Read a 32-byte binary key from {@code keyFile} with strict {@code 0600}
-     * POSIX permission check.
+     * Resolve a Spring {@link Resource} location ({@code file:...},
+     * {@code classpath:...}, etc.) or a plain filesystem path.
      */
-    public static byte[] loadFromKeyFile(Path keyFile) {
-        return loadFromKeyFile(keyFile, DEFAULT_KEY_LENGTH_BYTES);
+    private static Resource resolveResource(String location, @Nullable ResourceLoader resourceLoader) {
+        Assert.hasText(location, "location must not be blank");
+        if (ResourceUtils.isUrl(location)) {
+            ResourceLoader loader = resourceLoader != null ? resourceLoader : new DefaultResourceLoader();
+            return loader.getResource(location);
+        }
+        return new FileSystemResource(location);
     }
 
     /**
-     * Read an {@code expectedLengthBytes}-byte binary key from {@code keyFile}
-     * with strict {@code 0600} POSIX permission check.
+     * Read an {@code expectedLengthBytes}-byte binary key from a Spring
+     * {@link Resource}, enforcing strict {@code <= 0600} POSIX permissions
+     * whenever the resource resolves to a filesystem file.
      */
-    public static byte[] loadFromKeyFile(Path keyFile, int expectedLengthBytes) {
-        Assert.notNull(keyFile, "keyFile must not be null");
+    private static byte[] loadFromKeyResource(Resource resource, int expectedLengthBytes) {
+        Assert.notNull(resource, "resource must not be null");
         Assert.isTrue(expectedLengthBytes > 0, "expectedLengthBytes must be positive");
-        if (!Files.exists(keyFile)) {
-            throw new IllegalStateException("KEY file does not exist: " + keyFile);
+        if (!resource.exists()) {
+            throw new IllegalStateException("KEY resource does not exist: " + resource.getDescription());
         }
-        validatePosixPermissions(keyFile);
+        if (resource.isFile()) {
+            try {
+                validatePosixPermissions(resource.getFile().toPath());
+            }
+            catch (IOException ex) {
+                throw new IllegalStateException("Unable to inspect KEY file: " + resource.getDescription(), ex);
+            }
+        }
         byte[] raw;
-        try {
-            raw = Files.readAllBytes(keyFile);
+        try (InputStream in = resource.getInputStream()) {
+            raw = in.readAllBytes();
         }
         catch (IOException ex) {
-            throw new IllegalStateException("Unable to read KEY file: " + keyFile, ex);
+            throw new IllegalStateException("Unable to read KEY resource: " + resource.getDescription(), ex);
         }
         if (raw.length != expectedLengthBytes) {
             Arrays.fill(raw, (byte) 0);
-            throw new IllegalStateException("KEY file must be exactly " + expectedLengthBytes
-                    + " bytes, got " + raw.length + " (" + keyFile + ")");
+            throw new IllegalStateException("KEY resource must be exactly " + expectedLengthBytes
+                    + " bytes, got " + raw.length + " (" + resource.getDescription() + ")");
         }
-        log.info("KEY material loaded from key file: {}", keyFile);
+        log.info("KEY material loaded from key resource: {}", resource.getDescription());
         return raw;
     }
 
-    /**
-     * Derive 32 bytes from a passphrase via SHA-256. Development only.
-     */
-    public static byte[] deriveFromPassphrase(char[] passphrase) {
-        return deriveFromPassphrase(passphrase, DEFAULT_KEY_LENGTH_BYTES);
-    }
-
-    /**
-     * Derive {@code keyLengthBytes} (up to 64 bytes) from a passphrase via
-     * SHA-256 (for {@code <= 32} bytes) or SHA-512 (for {@code 33..64} bytes).
-     * Development only; emits a {@code WARN} on every call.
-     */
-    public static byte[] deriveFromPassphrase(char[] passphrase, int keyLengthBytes) {
+    private static byte[] deriveFromPassphrase(char[] passphrase, int keyLengthBytes) {
         Assert.notNull(passphrase, "passphrase must not be null");
         if (passphrase.length == 0) {
             throw new IllegalStateException("passphrase must not be empty");
@@ -157,23 +157,7 @@ public final class KeyMaterialLoader {
         }
     }
 
-    /**
-     * Generate cryptographically random 32-byte (256-bit) key material.
-     */
-    public static byte[] generateKey() {
-        return generateKey(DEFAULT_KEY_LENGTH_BYTES);
-    }
-
-    /**
-     * Generate cryptographically random key material of {@code keyLengthBytes}
-     * bytes via Spring Security Crypto's {@link KeyGenerators#secureRandom(int)}.
-     */
-    public static byte[] generateKey(int keyLengthBytes) {
-        Assert.isTrue(keyLengthBytes > 0, "keyLengthBytes must be positive");
-        return KeyGenerators.secureRandom(keyLengthBytes).generateKey();
-    }
-
-    static int resolveExpectedKeyLengthBytes(String alg) {
+    private static int resolveExpectedKeyLengthBytes(String alg) {
         for (EncryptionMethod method : JweDataCipher.SUPPORTED_ENCRYPTION_METHODS) {
             if (method.getName().equalsIgnoreCase(alg)) {
                 return method.cekBitLength() / 8;

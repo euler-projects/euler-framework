@@ -20,6 +20,7 @@ import com.nimbusds.jose.Header;
 import com.nimbusds.jose.JWEAlgorithm;
 import com.nimbusds.jose.JWEHeader;
 import com.nimbusds.jose.util.Base64URL;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 
@@ -79,12 +80,12 @@ public final class DelegatingDataCipher implements DataCipher {
     /**
      * Construct a {@code DelegatingDataCipher} backed by a static
      * {@link DataEncryptionSpec} and an optional legacy v1
-     * {@link KeyRepository}.
+     * {@link JwkRepository}.
      */
     public DelegatingDataCipher(DataEncryptionSpec staticPolicy,
                                 Map<String, DataCipher> ciphers,
-                                @Nullable KeyRepository legacyKeyRepository) {
-        this(validateStaticPolicy(staticPolicy, ciphers), ciphers, legacyKeyRepository);
+                                @Nullable JwkRepository legacyJwkRepository) {
+        this(validateStaticPolicy(staticPolicy, ciphers), ciphers, legacyJwkRepository);
     }
 
     /**
@@ -98,11 +99,11 @@ public final class DelegatingDataCipher implements DataCipher {
     /**
      * Construct a {@code DelegatingDataCipher} backed by a dynamic
      * {@link DataEncryptionPolicySource} and an optional legacy v1
-     * {@link KeyRepository}.
+     * {@link JwkRepository}.
      */
     public DelegatingDataCipher(DataEncryptionPolicySource policySource,
                                 Map<String, DataCipher> ciphers,
-                                @Nullable KeyRepository legacyKeyRepository) {
+                                @Nullable JwkRepository legacyJwkRepository) {
         this.policySource = Objects.requireNonNull(policySource, "policySource must not be null");
         Assert.notNull(ciphers, "ciphers must not be null");
         Assert.notEmpty(ciphers, "ciphers must not be empty");
@@ -117,7 +118,7 @@ public final class DelegatingDataCipher implements DataCipher {
             normalized.put(key, e.getValue());
         }
         this.ciphersByAlg = Map.copyOf(normalized);
-        this.legacyDecryptor = new LegacyEnvelopeDecryptor(legacyKeyRepository);
+        this.legacyDecryptor = new LegacyEnvelopeDecryptor(legacyJwkRepository);
     }
 
     @Override

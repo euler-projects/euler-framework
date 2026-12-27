@@ -16,39 +16,40 @@
 package org.eulerframework.security.jwk;
 
 /**
- * JWK lifecycle status tracked outside the key material itself.
+ * Unified lifecycle status for managed RFC 7517 JWKs (both symmetric encryption
+ * keys {@code kty=oct} and asymmetric signing/encryption keys
+ * {@code RSA/EC/OKP}), tracked orthogonally to key material presence
+ * ({@link JwkEntry#hasPrivateKey()}).
  *
- * <h2>Legal transitions</h2>
+ * <h2>Runtime semantics across domains</h2>
  * <ul>
- *   <li>{@code PENDING} → {@code ACTIVE} (promotion; requires private key)</li>
- *   <li>{@code ACTIVE} → {@code DEPRECATED} (graceful stop-signing)</li>
- *   <li>{@code DEPRECATED} → {@code RETIRED}</li>
- *   <li>{@code VERIFY_ONLY} → {@code RETIRED}</li>
- *   <li>direct admission: {@code VERIFY_ONLY} (external public key) or
- *       {@code PENDING} (locally generated with private key)</li>
- *   <li>forbidden: {@code DEPRECATED} → {@code ACTIVE} (no rollback; generate a new key instead)</li>
- * </ul>
- *
- * <h2>Publication and signing</h2>
- * <ul>
- *   <li>Signing candidate ⇔ {@code status == ACTIVE}. Nimbus {@code JWKSelector} picks
- *       among ACTIVE entries by {@code alg}/{@code kid}/{@code use}; with multiple ACTIVE
- *       entries of the same {@code alg}, the newest {@code issuedAt} wins.</li>
- *   <li>{@code /jwks} publication includes {@code PENDING}, {@code ACTIVE}, {@code DEPRECATED}
- *       and {@code VERIFY_ONLY}; {@code RETIRED} is filtered out.</li>
- *   <li>{@code ACTIVE} entries MUST carry a private key (enforced at {@code JwkEntry}
- *       construction).</li>
+ *   <li>{@link #PENDING} &mdash; pre-warming phase: published on public
+ *       {@code /jwks} endpoints so verifiers can warm caches, but barred from
+ *       new signing and new data encryption.</li>
+ *   <li>{@link #ACTIVE} &mdash; fully operational: eligible for new writes
+ *       (encryption / signing when private or secret key material is present),
+ *       decryption / verification, and {@code /jwks} publication.</li>
+ *   <li>{@link #DEPRECATED} &mdash; phased-out / read-only: barred from new
+ *       encryption and new signing, while still eligible to decrypt historical
+ *       ciphertexts or verify historical tokens (and still published on
+ *       {@code /jwks}).</li>
+ *   <li>{@link #RETIRED} &mdash; retired / archived: completely withdrawn
+ *       from encryption, decryption, signing, verification, and {@code /jwks}
+ *       publication. Serves as a safe archive state prior to physical
+ *       deletion.</li>
  * </ul>
  */
 public enum JwkStatus {
-    /** Published for pre-warming verifier caches, not yet used for signing. Carries a private key. */
+
+    /** Published for verifier cache pre-warming, not yet used for signing or encryption. */
     PENDING,
-    /** Signing candidate; {@code JWKSelector} picks the signing key among ACTIVE entries. MUST carry a private key. */
+
+    /** Fully operational: eligible for encryption/decryption, signing/verification, and publication. */
     ACTIVE,
-    /** Phased-out: still published for verifying historical tokens, never used for new signatures. Conventionally retains the private key. */
+
+    /** Phased-out: barred from new encryption/signing, still eligible to decrypt historical ciphertexts or verify historical tokens. */
     DEPRECATED,
-    /** External or historical verify-only public key. Private key is not required. */
-    VERIFY_ONLY,
-    /** Archived: kept in the repository for audit, filtered out of the published JWK set. */
+
+    /** Retired / archived: withdrawn from all cryptographic operations and from published JWK sets. */
     RETIRED
 }

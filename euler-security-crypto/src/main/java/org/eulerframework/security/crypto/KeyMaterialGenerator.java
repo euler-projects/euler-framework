@@ -16,8 +16,9 @@
 package org.eulerframework.security.crypto;
 
 /**
- * Strategy for generating fresh raw key material for a given keyed encryption
- * algorithm when creating keys through {@link KeyManageService}.
+ * Strategy for generating fresh raw symmetric key material for a given keyed
+ * encryption algorithm (for example when minting new DEKs in
+ * {@code CryptoKeyManagementController}).
  */
 @FunctionalInterface
 public interface KeyMaterialGenerator {

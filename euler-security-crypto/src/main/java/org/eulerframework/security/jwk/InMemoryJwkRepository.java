@@ -15,76 +15,132 @@
  */
 package org.eulerframework.security.jwk;
 
-import com.nimbusds.jose.Algorithm;
-import org.eulerframework.security.util.JwkUtils;
+import com.nimbusds.jose.jwk.JWK;
+import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import org.springframework.util.CollectionUtils;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.util.Objects;
 
 /**
- * Process-local, thread-safe {@link JwkRepository} backed by a single
- * {@link ConcurrentHashMap}. Intended for standalone deployments and tests
- * where no external persistence is available.
- *
- * <p>The backing map acts as the single source of truth: a write-lock
- * serializes the "at most one ACTIVE key per algorithm" check with the
- * actual mutation, so concurrent writers cannot leave two ACTIVE entries
- * under the same algorithm.
+ * Immutable, thread-safe in-memory {@link JwkRepository} enforcing globally
+ * unique {@code kid}s across all algorithms and key types.
  */
-public class InMemoryJwkRepository implements JwkRepository {
+public final class InMemoryJwkRepository implements JwkRepository {
 
-    private final Object writeLock = new Object();
-    private final ConcurrentHashMap<String, JwkEntry> store = new ConcurrentHashMap<>();
+    private final Map<String, JwkEntry> byKid;
+    private final List<JwkEntry> allEntries;
+    private final String cachedFingerprint;
 
-    /**
-     * Create a repository pre-populated with the supplied entries. A
-     * {@code null} or empty collection yields an empty repository.
-     */
-    public InMemoryJwkRepository(Collection<JwkEntry> initialEntries) {
+    public InMemoryJwkRepository(@Nullable Collection<JwkEntry> initialEntries) {
+        Builder builder = builder();
         if (!CollectionUtils.isEmpty(initialEntries)) {
-            for (JwkEntry jwkEntry : initialEntries) {
-                this.save(jwkEntry);
+            for (JwkEntry entry : initialEntries) {
+                builder.addJwk(entry);
             }
         }
+        InMemoryJwkRepository built = builder.build();
+        this.byKid = built.byKid;
+        this.allEntries = built.allEntries;
+        this.cachedFingerprint = built.cachedFingerprint;
+    }
+
+    private InMemoryJwkRepository(Map<String, JwkEntry> byKid) {
+        this.byKid = byKid;
+        this.allEntries = List.copyOf(byKid.values());
+        this.cachedFingerprint = JwkEntry.hashFingerprints(this.allEntries);
+    }
+
+    public static Builder builder() {
+        return new Builder();
     }
 
     @Override
-    public List<JwkEntry> load() {
-        return List.copyOf(this.store.values());
+    public JwkEntry getJwk(String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        JwkEntry entry = this.byKid.get(kid);
+        if (entry == null) {
+            throw new IllegalStateException("No key registered with kid '" + kid + "'");
+        }
+        if (!entry.canDecrypt()) {
+            throw new IllegalStateException("Key '" + kid + "' (algorithm '"
+                    + entry.alg() + "') is " + entry.status());
+        }
+        return entry;
     }
 
     @Override
-    public void save(JwkEntry entry) {
-        Assert.notNull(entry, "JWK entry cannot be null");
-
-        if (JwkStatus.PENDING.equals(entry.status()) || JwkStatus.ACTIVE.equals(entry.status())) {
-            Assert.isTrue(entry.hasPrivateKey(), "PENDING and ACTIVE keys must carry a private key");
+    public @Nullable JWK getPublicJwk(String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        JwkEntry entry = this.byKid.get(kid);
+        if (entry == null || entry.isExpired()) {
+            return null;
         }
+        return entry.jwk().toPublicJWK();
+    }
 
-        // The store is the single source of truth; a write-lock makes the
-        // "at most one ACTIVE key per algorithm" check atomic with the
-        // insertion and prevents stale entries after a status transition.
-        synchronized (this.writeLock) {
-            if (JwkStatus.ACTIVE.equals(entry.status())) {
-                Algorithm alg = entry.jwk().getAlgorithm();
-                for (JwkEntry existing : this.store.values()) {
-                    if (!existing.kid().equals(entry.kid())
-                            && JwkStatus.ACTIVE.equals(existing.status())
-                            && alg.equals(existing.jwk().getAlgorithm())) {
-                        throw new IllegalArgumentException("At most one ACTIVE key per algorithm is allowed, existing kid: "
-                                + existing.kid());
-                    }
-                }
-            }
-            this.store.put(entry.kid(), entry);
-        }
+    @Override
+    public List<JWK> loadPublicJwks() {
+        return this.allEntries.stream()
+                .filter(entry -> entry.status() != JwkStatus.RETIRED)
+                .map(entry -> entry.jwk().toPublicJWK())
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    @Override
+    public List<JwkEntry> loadByStatus(JwkStatus status) {
+        Assert.notNull(status, "status must not be null");
+        return this.allEntries.stream()
+                .filter(entry -> entry.status() == status)
+                .toList();
+    }
+
+    @Override
+    public List<JwkEntry> loadAll() {
+        return this.allEntries;
     }
 
     @Override
     public String fingerprint() {
-        return JwkUtils.hashJwkEntryFingerprints(store.values());
+        return this.cachedFingerprint;
+    }
+
+    /** Builder for {@link InMemoryJwkRepository}. */
+    public static final class Builder {
+
+        private final Map<String, JwkEntry> byKid = new LinkedHashMap<>();
+
+        private Builder() {
+        }
+
+        /** Registers a pre-built {@link JwkEntry} preserving its {@code status}. */
+        public Builder addJwk(JwkEntry entry) {
+            Objects.requireNonNull(entry, "entry must not be null");
+            JwkEntry existing = this.byKid.get(entry.kid());
+            if (existing != null) {
+                throw new KeyAlreadyExistsException(entry.kid(), existing.alg());
+            }
+            this.byKid.put(entry.kid(), entry);
+            return this;
+        }
+
+        /** Registers an {@link JwkStatus#ACTIVE} symmetric key ({@code kty=oct}). */
+        public Builder addKey(String alg, String kid, byte[] material) {
+            return addKey(alg, kid, material, JwkStatus.ACTIVE);
+        }
+
+        /** Registers a symmetric key ({@code kty=oct}) with explicit {@link JwkStatus}. */
+        public Builder addKey(String alg, String kid, byte[] material, JwkStatus status) {
+            return addJwk(new JwkEntry(alg, kid, material, status));
+        }
+
+        public InMemoryJwkRepository build() {
+            return new InMemoryJwkRepository(Map.copyOf(this.byKid));
+        }
     }
 }
