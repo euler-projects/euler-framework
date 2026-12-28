@@ -27,10 +27,11 @@ import java.util.List;
  *
  * <h2>Model separation</h2>
  * <ul>
- *   <li>{@link ManagedJwk} (and its pure-POJO implementation
- *       {@link DefaultManagedJwk}) is the management and web-layer DTO carrying
- *       only non-secret JWK metadata ({@code kid}, {@code kty}, {@code alg},
- *       {@code use}, {@code iat}, {@code hasPrivate}, {@code status}).</li>
+ *   <li>{@link JwkMetadata} (and its pure-POJO implementation
+ *       {@link DefaultJwkMetadata}) is the non-secret metadata and web-layer
+ *       DTO carrying only non-secret JWK attributes ({@code kid}, {@code kty},
+ *       {@code alg}, {@code use}, {@code iat}, {@code hasPrivate},
+ *       {@code status}).</li>
  *   <li>Public-only reads ({@link #loadPublicJwkByKid(String)},
  *       {@link #listPublicJwks()}) read only plaintext {@code public_jwk}
  *       material without decrypting or loading private keys into memory.</li>
@@ -51,30 +52,31 @@ public interface JwkManageService {
      * bootstrap seeding or server-side asymmetric JWK generation).
      *
      * @param entry internal {@link JwkEntry} carrying full JWK material
-     * @return the persisted non-secret {@link ManagedJwk} metadata DTO
+     * @return the persisted non-secret {@link JwkMetadata} descriptor
      * @throws KeyAlreadyExistsException if {@code entry.kid()} already exists
      */
-    ManagedJwk createJwk(JwkEntry entry);
+    JwkMetadata createJwk(JwkEntry entry);
 
     /**
-     * Loads a JWK's non-secret metadata DTO by its globally unique {@code kid}
-     * without decrypting key material, or returns {@code null} when not found.
+     * Loads a JWK's non-secret metadata descriptor by its globally unique
+     * {@code kid} without decrypting key material, or returns {@code null} when
+     * not found.
      */
-    @Nullable ManagedJwk loadJwkByKid(String kid);
+    @Nullable JwkMetadata loadJwkByKid(String kid);
 
     /**
-     * Lists stored JWK metadata DTOs without decrypting key material,
+     * Lists stored JWK metadata descriptors without decrypting key material,
      * optionally filtered by algorithm identifier (case-insensitive). When
      * {@code alg} is {@code null} or blank, keys across all algorithms are
      * returned.
      */
-    List<ManagedJwk> listJwks(@Nullable String alg);
+    List<JwkMetadata> listJwks(@Nullable String alg);
 
     /**
-     * Convenience overload returning all stored JWK metadata DTOs across all
-     * algorithms without decrypting key material.
+     * Convenience overload returning all stored JWK metadata descriptors across
+     * all algorithms without decrypting key material.
      */
-    default List<ManagedJwk> listJwks() {
+    default List<JwkMetadata> listJwks() {
         return listJwks(null);
     }
 
@@ -119,13 +121,13 @@ public interface JwkManageService {
 
     /**
      * Updates an existing JWK using full-overwrite semantics on its mutable
-     * management metadata ({@link ManagedJwk#getStatus() status}), mirroring
+     * metadata ({@link JwkMetadata#getStatus() status}), mirroring
      * HTTP {@code PUT}. Key material and {@code alg} are immutable.
      *
      * @throws KeyNotFoundException               if {@code jwk.getKid()} does not exist
      * @throws IllegalKeyStateTransitionException if the requested transition violates lifecycle invariants
      */
-    void updateJwk(ManagedJwk jwk);
+    void updateJwk(JwkMetadata jwk);
 
     /**
      * Full-replacement update from an internal {@link JwkEntry} snapshot
@@ -139,13 +141,13 @@ public interface JwkManageService {
     /**
      * Updates an existing JWK using patch semantics (mirroring HTTP
      * {@code PATCH}): only fields carrying a non-{@code null} value on
-     * {@code jwk} ({@link ManagedJwk#getStatus() status}) are applied;
+     * {@code jwk} ({@link JwkMetadata#getStatus() status}) are applied;
      * {@code null} fields leave the persisted state unchanged.
      *
      * @throws KeyNotFoundException               if {@code jwk.getKid()} does not exist
      * @throws IllegalKeyStateTransitionException if the requested transition violates lifecycle invariants
      */
-    void patchJwk(ManagedJwk jwk);
+    void patchJwk(JwkMetadata jwk);
 
     /**
      * Permanently deletes the JWK identified by {@code kid}.

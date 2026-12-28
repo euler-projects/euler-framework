@@ -13,25 +13,13 @@
     <artifactId>euler-security-kms</artifactId>
     <name>Euler Security KMS</name>
     <url>https://eulerproject.io/euler-framework</url>
-    <description>Persistent key management (JWK lifecycle, KEK envelope protection, JDBC/Setting stores and REST endpoints) for Euler Framework.</description>
+    <description>Default local KMS implementation (KEK JWE envelope protection, JDBC-backed JwkManageService and key-management REST controller) for Euler Framework.</description>
 
     <dependencies>
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>euler-security-crypto</artifactId>
             <version>${project.version}</version>
-        </dependency>
-
-        <dependency>
-            <groupId>com.google.guava</groupId>
-            <artifactId>guava</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>${project.groupId}</groupId>
-            <artifactId>euler-setting</artifactId>
-            <version>${project.version}</version>
-            <optional>true</optional>
         </dependency>
 
         <dependency>
@@ -49,15 +37,15 @@
             <artifactId>spring-webmvc</artifactId>
             <optional>true</optional>
         </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>jakarta.servlet</groupId>
-            <artifactId>jakarta.servlet-api</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

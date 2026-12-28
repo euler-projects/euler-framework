@@ -22,11 +22,11 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Default pure-POJO implementation of {@link ManagedJwk}, safe for JSON
+ * Default pure-POJO implementation of {@link JwkMetadata}, safe for JSON
  * serialization and web-layer interaction because it carries only non-secret
  * JWK metadata.
  */
-public class DefaultManagedJwk implements ManagedJwk {
+public class DefaultJwkMetadata implements JwkMetadata {
 
     private @Nullable String kid;
     private @Nullable String kty;
@@ -36,24 +36,24 @@ public class DefaultManagedJwk implements ManagedJwk {
     private @Nullable Boolean hasPrivate;
     private @Nullable JwkStatus status;
 
-    public DefaultManagedJwk() {
+    public DefaultJwkMetadata() {
     }
 
-    public DefaultManagedJwk(@Nullable String alg,
-                             @Nullable String kid,
-                             @Nullable JwkStatus status) {
+    public DefaultJwkMetadata(@Nullable String alg,
+                              @Nullable String kid,
+                              @Nullable JwkStatus status) {
         this.alg = alg;
         this.kid = kid;
         this.status = status;
     }
 
-    public DefaultManagedJwk(@Nullable String kid,
-                             @Nullable String kty,
-                             @Nullable String alg,
-                             @Nullable String use,
-                             @Nullable Instant iat,
-                             @Nullable Boolean hasPrivate,
-                             @Nullable JwkStatus status) {
+    public DefaultJwkMetadata(@Nullable String kid,
+                              @Nullable String kty,
+                              @Nullable String alg,
+                              @Nullable String use,
+                              @Nullable Instant iat,
+                              @Nullable Boolean hasPrivate,
+                              @Nullable JwkStatus status) {
         this.kid = kid;
         this.kty = kty;
         this.alg = alg;
@@ -63,11 +63,11 @@ public class DefaultManagedJwk implements ManagedJwk {
         this.status = status;
     }
 
-    public static DefaultManagedJwk from(JwkEntry entry) {
+    public static DefaultJwkMetadata from(JwkEntry entry) {
         Assert.notNull(entry, "entry must not be null");
-        DefaultManagedJwk managedJwk = new DefaultManagedJwk();
-        managedJwk.reloadJwkEntry(entry);
-        return managedJwk;
+        DefaultJwkMetadata metadata = new DefaultJwkMetadata();
+        metadata.reloadJwkEntry(entry);
+        return metadata;
     }
 
     @Override
@@ -150,7 +150,7 @@ public class DefaultManagedJwk implements ManagedJwk {
         if (this == o) {
             return true;
         }
-        if (!(o instanceof DefaultManagedJwk that)) {
+        if (!(o instanceof DefaultJwkMetadata that)) {
             return false;
         }
         return Objects.equals(this.kid, that.kid)
@@ -169,7 +169,7 @@ public class DefaultManagedJwk implements ManagedJwk {
 
     @Override
     public String toString() {
-        return "DefaultManagedJwk{kid=" + this.kid
+        return "DefaultJwkMetadata{kid=" + this.kid
                 + ", kty=" + this.kty
                 + ", alg=" + this.alg
                 + ", use=" + this.use

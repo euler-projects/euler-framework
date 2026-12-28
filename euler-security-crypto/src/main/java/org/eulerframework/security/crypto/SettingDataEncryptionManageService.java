@@ -13,17 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.crypto;
 
 import com.nimbusds.jose.EncryptionMethod;
-import org.eulerframework.security.crypto.DataEncryptionPolicySource;
-import org.eulerframework.security.crypto.DataEncryptionSpec;
-import org.eulerframework.security.crypto.JweDataCipher;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
-import org.eulerframework.security.jwk.JwkManageService;
+import org.eulerframework.security.jwk.JwkMetadata;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.KeyNotFoundException;
-import org.eulerframework.security.jwk.ManagedJwk;
 import org.eulerframework.setting.SettingId;
 import org.eulerframework.setting.SettingService;
 import org.jspecify.annotations.Nullable;
@@ -72,24 +69,24 @@ public class SettingDataEncryptionManageService implements DataEncryptionManageS
     private static final Logger log = LoggerFactory.getLogger(SettingDataEncryptionManageService.class);
 
     private final SettingService settingService;
-    private final JwkManageService jwkManageService;
+    private final JwkRepository jwkRepository;
     private final String namespace;
     private final String settingKey;
     private final Set<String> supportedAlgorithms;
     private final List<String> orderedSupportedAlgorithms;
 
     public SettingDataEncryptionManageService(SettingService settingService,
-                                              JwkManageService jwkManageService) {
-        this(settingService, jwkManageService, DEFAULT_NAMESPACE, DEFAULT_SETTING_KEY, defaultSupportedAlgorithms());
+                                              JwkRepository jwkRepository) {
+        this(settingService, jwkRepository, DEFAULT_NAMESPACE, DEFAULT_SETTING_KEY, defaultSupportedAlgorithms());
     }
 
     public SettingDataEncryptionManageService(SettingService settingService,
-                                              JwkManageService jwkManageService,
+                                              JwkRepository jwkRepository,
                                               String namespace,
                                               String settingKey,
                                               Collection<String> supportedAlgorithms) {
         this.settingService = Objects.requireNonNull(settingService, "settingService must not be null");
-        this.jwkManageService = Objects.requireNonNull(jwkManageService, "jwkManageService must not be null");
+        this.jwkRepository = Objects.requireNonNull(jwkRepository, "jwkRepository must not be null");
         this.namespace = SettingId.validateNamespace(namespace);
         this.settingKey = SettingId.validateKey(settingKey);
         Assert.notEmpty(supportedAlgorithms, "supportedAlgorithms must not be empty");
@@ -193,6 +190,33 @@ public class SettingDataEncryptionManageService implements DataEncryptionManageS
         return this.orderedSupportedAlgorithms;
     }
 
+    @Override
+    public List<JwkMetadata> listAvailableKeys(@Nullable String alg) {
+        String filterAlg = null;
+        if (StringUtils.hasText(alg)) {
+            filterAlg = validateAndNormalizeAlg(alg);
+            if (!this.supportedAlgorithms.contains(filterAlg)) {
+                return List.of();
+            }
+        }
+        return this.jwkRepository.loadMetadata(filterAlg).stream()
+                .filter(this::isEligibleEncryptionKey)
+                .toList();
+    }
+
+    private boolean isEligibleEncryptionKey(JwkMetadata key) {
+        if (key.getStatus() != JwkStatus.ACTIVE) {
+            return false;
+        }
+        if (Boolean.FALSE.equals(key.getHasPrivate())) {
+            return false;
+        }
+        String keyAlg = key.getAlg();
+        return StringUtils.hasText(key.getKid())
+                && StringUtils.hasText(keyAlg)
+                && this.supportedAlgorithms.contains(keyAlg.toUpperCase(Locale.ROOT));
+    }
+
     private DataEncryptionSpec validateAndResolveSpec(boolean enabled,
                                                       @Nullable String requestedAlg,
                                                       @Nullable String requestedKid) {
@@ -203,7 +227,7 @@ public class SettingDataEncryptionManageService implements DataEncryptionManageS
             throw new IllegalArgumentException("kid is required when data encryption is enabled");
         }
         String validKid = validateKid(requestedKid);
-        ManagedJwk key = this.jwkManageService.loadJwkByKid(validKid);
+        JwkMetadata key = this.jwkRepository.getMetadata(validKid);
         if (key == null) {
             throw new KeyNotFoundException(validKid);
         }
@@ -211,6 +235,10 @@ public class SettingDataEncryptionManageService implements DataEncryptionManageS
             throw new IllegalKeyStateTransitionException("Key '" + validKid
                     + "' has status " + key.getStatus()
                     + " and cannot be bound to active data encryption; choose an ACTIVE key");
+        }
+        if (Boolean.FALSE.equals(key.getHasPrivate())) {
+            throw new IllegalArgumentException("Key '" + validKid
+                    + "' does not contain secret key material and cannot be bound to data encryption");
         }
         String keyAlg = validateAndNormalizeAlg(
                 Objects.requireNonNull(key.getAlg(), "Persisted key has null alg"));

@@ -17,14 +17,14 @@ package org.eulerframework.security.kms;
 
 import com.nimbusds.jose.Algorithm;
 import com.nimbusds.jose.jwk.JWK;
-import org.eulerframework.security.jwk.DefaultManagedJwk;
+import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkManageService;
+import org.eulerframework.security.jwk.JwkMetadata;
 import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.JwkUtils;
 import org.eulerframework.security.jwk.KeyAlreadyExistsException;
 import org.eulerframework.security.jwk.KeyNotFoundException;
-import org.eulerframework.security.jwk.ManagedJwk;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -267,7 +267,7 @@ public class JdbcJwkManageService implements JwkManageService {
     }
 
     @Override
-    public ManagedJwk createJwk(JwkEntry entry) {
+    public JwkMetadata createJwk(JwkEntry entry) {
         Objects.requireNonNull(entry, "entry must not be null");
         String kid = validateKid(entry.kid());
         String canonicalAlg = validateAndNormalizeAlg(entry.alg());
@@ -288,14 +288,14 @@ public class JdbcJwkManageService implements JwkManageService {
                     iatTs, entry.status().name(), wrappedJwk, publicJwkJson, fingerprint, nowTs, nowTs);
         }
         catch (DuplicateKeyException ex) {
-            ManagedJwk existing = loadJwkByKid(kid);
+            JwkMetadata existing = loadJwkByKid(kid);
             if (existing != null && StringUtils.hasText(existing.getAlg())) {
                 throw new KeyAlreadyExistsException(kid, existing.getAlg());
             }
             throw new KeyAlreadyExistsException(kid);
         }
 
-        DefaultManagedJwk created = new DefaultManagedJwk(
+        DefaultJwkMetadata created = new DefaultJwkMetadata(
                 kid, entry.kty(), canonicalAlg, entry.keyUse(), entry.iat(), entry.hasPrivateKey(), entry.status());
         log.info("Created JWK: kty={}, alg={}, kid={}, status={}",
                 created.getKty(), created.getAlg(), created.getKid(), created.getStatus());
@@ -303,15 +303,15 @@ public class JdbcJwkManageService implements JwkManageService {
     }
 
     @Override
-    public @Nullable ManagedJwk loadJwkByKid(String kid) {
+    public @Nullable JwkMetadata loadJwkByKid(String kid) {
         String validKid = validateKid(kid);
         List<MetadataRow> rows = this.jdbcOperations.query(
                 this.selectMetadataByKidSql, METADATA_ROW_MAPPER, validKid);
-        return rows.isEmpty() ? null : toManagedJwk(rows.getFirst());
+        return rows.isEmpty() ? null : toJwkMetadata(rows.getFirst());
     }
 
     @Override
-    public List<ManagedJwk> listJwks(@Nullable String alg) {
+    public List<JwkMetadata> listJwks(@Nullable String alg) {
         List<MetadataRow> rows;
         if (!StringUtils.hasText(alg)) {
             rows = this.jdbcOperations.query(this.selectAllMetadataSql, METADATA_ROW_MAPPER);
@@ -320,7 +320,7 @@ public class JdbcJwkManageService implements JwkManageService {
             String canonicalAlg = validateAndNormalizeAlg(alg);
             rows = this.jdbcOperations.query(this.selectMetadataByAlgSql, METADATA_ROW_MAPPER, canonicalAlg);
         }
-        return rows.stream().<ManagedJwk>map(JdbcJwkManageService::toManagedJwk).toList();
+        return rows.stream().<JwkMetadata>map(JdbcJwkManageService::toJwkMetadata).toList();
     }
 
     @Override
@@ -361,7 +361,7 @@ public class JdbcJwkManageService implements JwkManageService {
     }
 
     @Override
-    public void updateJwk(ManagedJwk jwk) {
+    public void updateJwk(JwkMetadata jwk) {
         Objects.requireNonNull(jwk, "jwk must not be null");
         String kid = validateKid(jwk.getKid());
         JwkStatus status = jwk.getStatus();
@@ -398,7 +398,7 @@ public class JdbcJwkManageService implements JwkManageService {
     }
 
     @Override
-    public void patchJwk(ManagedJwk jwk) {
+    public void patchJwk(JwkMetadata jwk) {
         Objects.requireNonNull(jwk, "jwk must not be null");
         String kid = validateKid(jwk.getKid());
 
@@ -492,8 +492,8 @@ public class JdbcJwkManageService implements JwkManageService {
         return effectiveStatus;
     }
 
-    private static DefaultManagedJwk toManagedJwk(MetadataRow row) {
-        return new DefaultManagedJwk(
+    private static DefaultJwkMetadata toJwkMetadata(MetadataRow row) {
+        return new DefaultJwkMetadata(
                 row.kid(), row.kty(), row.alg(), row.use(), row.iat(), row.hasPrivate(), row.status());
     }
 

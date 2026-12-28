@@ -35,12 +35,11 @@ import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Nimbus {@link JWKSource} that projects a {@link JwkRepository} into a live
+ * Nimbus {@link JWKSource} that projects any {@link JwkRepository} into a live
  * {@link JWKSet} cached in memory. The cache is refreshed only when
- * {@link #reload()} is invoked (explicitly by the management layer, implicitly
- * on the first {@link #get(JWKSelector, SecurityContext)} call), so callers
- * are responsible for driving reloads when the underlying repository
- * changes.
+ * {@link #reload()} is invoked (explicitly by callers or implicitly on the
+ * first {@link #get(JWKSelector, SecurityContext)} call), so callers are
+ * responsible for driving reloads when the underlying repository changes.
  *
  * <p>Reloads are idempotent: the repository's
  * {@link JwkRepository#fingerprint() fingerprint} is compared against the
@@ -67,8 +66,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *         or {@code RETIRED} entries never enter JVM memory.</li>
  * </ul>
  */
-public final class ManagedJwkSource implements JWKSource<SecurityContext> {
-    private final static Logger LOGGER = LoggerFactory.getLogger(ManagedJwkSource.class);
+public final class RepositoryJwkSource implements JWKSource<SecurityContext> {
+    private final static Logger LOGGER = LoggerFactory.getLogger(RepositoryJwkSource.class);
 
     private final JwkRepository repository;
     private final ReentrantLock reloadLock = new ReentrantLock();
@@ -82,7 +81,7 @@ public final class ManagedJwkSource implements JWKSource<SecurityContext> {
         return jwkSelector.select(this.state.signingJwks());
     };
 
-    public ManagedJwkSource(JwkRepository repository) {
+    public RepositoryJwkSource(JwkRepository repository) {
         this.repository = repository;
     }
 

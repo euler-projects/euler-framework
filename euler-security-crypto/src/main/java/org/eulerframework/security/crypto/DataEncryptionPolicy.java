@@ -13,9 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.crypto;
 
-import org.eulerframework.security.crypto.DataEncryptionSpec;
 import org.jspecify.annotations.Nullable;
 
 /**

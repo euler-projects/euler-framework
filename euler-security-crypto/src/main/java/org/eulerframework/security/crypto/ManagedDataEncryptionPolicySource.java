@@ -13,15 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.crypto;
 
 import com.google.common.base.Ticker;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.util.concurrent.UncheckedExecutionException;
-import org.eulerframework.security.crypto.DataEncryptionPolicySource;
-import org.eulerframework.security.crypto.DataEncryptionSpec;
 import org.eulerframework.security.jwk.ManagedJwkRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

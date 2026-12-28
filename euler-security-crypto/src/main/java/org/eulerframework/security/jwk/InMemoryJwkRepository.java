@@ -19,6 +19,7 @@ import com.nimbusds.jose.jwk.JWK;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -89,6 +90,22 @@ public final class InMemoryJwkRepository implements JwkRepository {
                 .filter(entry -> entry.status() != JwkStatus.RETIRED)
                 .map(entry -> entry.jwk().toPublicJWK())
                 .filter(Objects::nonNull)
+                .toList();
+    }
+
+    @Override
+    public @Nullable JwkMetadata getMetadata(String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        JwkEntry entry = this.byKid.get(kid);
+        return entry != null ? DefaultJwkMetadata.from(entry) : null;
+    }
+
+    @Override
+    public List<JwkMetadata> loadMetadata(@Nullable String alg) {
+        String filter = StringUtils.hasText(alg) ? alg.trim() : null;
+        return this.allEntries.stream()
+                .filter(entry -> filter == null || entry.alg().equalsIgnoreCase(filter))
+                .<JwkMetadata>map(DefaultJwkMetadata::from)
                 .toList();
     }
 

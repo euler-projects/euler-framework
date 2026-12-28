@@ -13,21 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.crypto;
 
-import org.eulerframework.security.crypto.DataEncryptionPolicySource;
-import org.eulerframework.security.crypto.DataEncryptionSpec;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
-import org.eulerframework.security.jwk.JwkManageService;
+import org.eulerframework.security.jwk.JwkMetadata;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.eulerframework.security.jwk.KeyNotFoundException;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.List;
 
 /**
  * Lifecycle-aware management service for the persistent default
- * data-encryption policy, decoupled from {@link JwkManageService} so key
- * management remains a general-purpose key store.
+ * data-encryption policy, decoupled from key-store management so
+ * {@link JwkRepository} remains a general-purpose key store.
  *
  * <h2>Model separation</h2>
  * <ul>
@@ -75,7 +75,7 @@ public interface DataEncryptionManageService {
      *       cleared to {@code null} (plaintext mode).</li>
      *   <li>When {@code enabled == true}, {@code kid} is required and must
      *       reference an existing {@link org.eulerframework.security.jwk.JwkStatus#ACTIVE}
-     *       key in {@link JwkManageService} whose algorithm is supported for
+     *       key in {@link JwkRepository} whose algorithm is supported for
      *       data encryption (and matches {@code alg} if supplied).</li>
      * </ul>
      *
@@ -105,6 +105,25 @@ public interface DataEncryptionManageService {
      * identifiers (for example {@code ["A128GCM", ..., "A256GCM", ...]}).
      */
     List<String> supportedAlgorithms();
+
+    /**
+     * Lists non-secret metadata ({@link JwkMetadata}) for keys currently
+     * eligible to be bound to the data-encryption policy (i.e.
+     * {@link org.eulerframework.security.jwk.JwkStatus#ACTIVE}, carrying
+     * secret key material, and using one of {@link #supportedAlgorithms()}),
+     * optionally filtered by algorithm identifier (case-insensitive). When
+     * {@code alg} is {@code null} or blank, eligible keys across all supported
+     * algorithms are returned.
+     */
+    List<JwkMetadata> listAvailableKeys(@Nullable String alg);
+
+    /**
+     * Convenience overload returning all eligible data-encryption keys across
+     * all supported algorithms.
+     */
+    default List<JwkMetadata> listAvailableKeys() {
+        return listAvailableKeys(null);
+    }
 
     /**
      * Adapts this management service into a runtime

@@ -18,6 +18,7 @@ package org.eulerframework.security.jwk;
 import com.nimbusds.jose.jwk.JWK;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 
@@ -39,10 +40,15 @@ import java.util.List;
  *   <li><b>Public-only reads</b> ({@link #getPublicJwk(String)},
  *       {@link #loadPublicJwks()}) &mdash; read only public key material without
  *       loading or decrypting private keys into memory.</li>
+ *   <li><b>Non-secret metadata reads</b> ({@link #getMetadata(String)},
+ *       {@link #loadMetadata(String)}, {@link #loadMetadata()}) &mdash; read
+ *       only non-secret {@link JwkMetadata} descriptors (for policy validation
+ *       and management UIs) without decrypting private or symmetric secret key
+ *       material.</li>
  *   <li><b>Scoped full-entry loads &amp; fingerprint short-circuit</b>
  *       ({@link #loadByStatus(JwkStatus)}, {@link #loadAll()},
  *       {@link #fingerprint()}) &mdash; used by
- *       {@link org.eulerframework.security.jwk.source.ManagedJwkSource} so
+ *       {@link org.eulerframework.security.jwk.source.RepositoryJwkSource} so
  *       only {@link JwkStatus#ACTIVE} signing keys ever have their private
  *       material decrypted into memory.</li>
  * </ul>
@@ -98,6 +104,53 @@ public interface JwkRepository {
     List<JWK> loadPublicJwks();
 
     /**
+     * Returns non-secret {@link JwkMetadata} for {@code kid} across
+     * any lifecycle {@link JwkStatus} without loading or decrypting private or
+     * symmetric secret key material, or {@code null} when no such key exists.
+     *
+     * <p>Implementations backed by encrypted storage (such as
+     * {@link ManagedJwkRepository}) MUST override this method to query
+     * metadata directly without decrypting key material.
+     */
+    default @Nullable JwkMetadata getMetadata(String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        for (JwkEntry entry : loadAll()) {
+            if (kid.equals(entry.kid())) {
+                return DefaultJwkMetadata.from(entry);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns non-secret {@link JwkMetadata} for stored keys without
+     * loading or decrypting private or symmetric secret key material,
+     * optionally filtered by algorithm identifier (case-insensitive). When
+     * {@code alg} is {@code null} or blank, metadata across all algorithms is
+     * returned.
+     *
+     * <p>Implementations backed by encrypted storage (such as
+     * {@link ManagedJwkRepository}) MUST override this method to query
+     * metadata directly without decrypting key material.
+     */
+    default List<JwkMetadata> loadMetadata(@Nullable String alg) {
+        String filter = StringUtils.hasText(alg) ? alg.trim() : null;
+        return loadAll().stream()
+                .filter(entry -> filter == null || entry.alg().equalsIgnoreCase(filter))
+                .<JwkMetadata>map(DefaultJwkMetadata::from)
+                .toList();
+    }
+
+    /**
+     * Convenience overload returning non-secret {@link JwkMetadata}
+     * for all stored keys across all algorithms without decrypting key
+     * material.
+     */
+    default List<JwkMetadata> loadMetadata() {
+        return loadMetadata(null);
+    }
+
+    /**
      * Returns an immutable snapshot of full {@link JwkEntry} instances matching
      * {@code status} (for example {@link JwkStatus#ACTIVE} for signing views),
      * avoiding decrypting private material of keys in other states.
@@ -112,7 +165,7 @@ public interface JwkRepository {
 
     /**
      * Returns a stable aggregate SHA-256 fingerprint over the current store
-     * state so full-set consumers (such as {@code ManagedJwkSource}) can
+     * state so full-set consumers (such as {@code RepositoryJwkSource}) can
      * short-circuit rebuilds when nothing has changed.
      */
     String fingerprint();

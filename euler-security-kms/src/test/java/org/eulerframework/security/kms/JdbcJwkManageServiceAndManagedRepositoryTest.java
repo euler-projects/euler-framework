@@ -27,18 +27,18 @@ import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.eulerframework.security.crypto.DefaultKeyMaterialGenerator;
 import org.eulerframework.security.crypto.JweDataCipher;
-import org.eulerframework.security.jwk.DefaultManagedJwk;
+import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.eulerframework.security.jwk.JwkEntry;
+import org.eulerframework.security.jwk.JwkMetadata;
 import org.eulerframework.security.jwk.JwkRepository;
 import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.JwkUtils;
 import org.eulerframework.security.jwk.KeyAlreadyExistsException;
 import org.eulerframework.security.jwk.KeyNotFoundException;
-import org.eulerframework.security.jwk.ManagedJwk;
 import org.eulerframework.security.jwk.ManagedJwkRepository;
 import org.eulerframework.security.jwk.ManagedJwkRepository.SeedMode;
-import org.eulerframework.security.jwk.source.ManagedJwkSource;
+import org.eulerframework.security.jwk.source.RepositoryJwkSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,7 +86,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.manageService.getFingerprint()).isEqualTo(JwkUtils.EMPTY_FINGERPRINT);
 
         ECKey ecJwk = generateEcKey("ec-1", 1_700_000_000_000L);
-        ManagedJwk created = this.manageService.createJwk(new JwkEntry(ecJwk, JwkStatus.PENDING));
+        JwkMetadata created = this.manageService.createJwk(new JwkEntry(ecJwk, JwkStatus.PENDING));
         assertThat(created.getKid()).isEqualTo("ec-1");
         assertThat(created.getKty()).isEqualTo("EC");
         assertThat(created.getAlg()).isEqualTo("ES256");
@@ -131,18 +131,25 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.manageService.loadJwkByKid("ec-public-only")).isNotNull()
                 .satisfies(m -> assertThat(m.getHasPrivate()).isFalse());
         // Public-only key supports lifecycle transitions orthogonally (ACTIVE -> DEPRECATED -> ACTIVE) with ZERO private decryptions
-        this.manageService.updateJwk(new DefaultManagedJwk("ES256", "ec-public-only", JwkStatus.DEPRECATED));
+        this.manageService.updateJwk(new DefaultJwkMetadata("ES256", "ec-public-only", JwkStatus.DEPRECATED));
         assertThat(this.manageService.loadJwkByKid("ec-public-only")).isNotNull()
                 .satisfies(m -> {
                     assertThat(m.getStatus()).isEqualTo(JwkStatus.DEPRECATED);
                     assertThat(m.getHasPrivate()).isFalse();
                 });
-        this.manageService.updateJwk(new DefaultManagedJwk("ES256", "ec-public-only", JwkStatus.ACTIVE));
+        this.manageService.updateJwk(new DefaultJwkMetadata("ES256", "ec-public-only", JwkStatus.ACTIVE));
         String pendingFingerprint = this.manageService.getFingerprint();
         assertThat(this.jwkProtector.unwrapCount()).isZero();
 
         ManagedJwkRepository repository = new ManagedJwkRepository(this.manageService);
-        ManagedJwkSource source = new ManagedJwkSource(repository);
+        // JwkRepository metadata reads delegate directly to metadata queries with ZERO private decryptions
+        assertThat(repository.getMetadata("ec-1")).isNotNull()
+                .satisfies(m -> assertThat(m.getHasPrivate()).isTrue());
+        assertThat(repository.loadMetadata()).hasSize(2);
+        assertThat(repository.loadMetadata("ES256")).hasSize(2);
+        assertThat(this.jwkProtector.unwrapCount()).isZero();
+
+        RepositoryJwkSource source = new RepositoryJwkSource(repository);
         JWKSelector anySelector = new JWKSelector(new JWKMatcher.Builder().build());
 
         // PENDING private key + ACTIVE public-only key: both published via public_jwk,
@@ -153,7 +160,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.jwkProtector.unwrapCount()).isZero();
 
         // Status-only patch PENDING -> ACTIVE computes fingerprint from public_jwk (ZERO private decryptions!)
-        DefaultManagedJwk patchStatus = new DefaultManagedJwk();
+        DefaultJwkMetadata patchStatus = new DefaultJwkMetadata();
         patchStatus.setKid("ec-1");
         patchStatus.setStatus(JwkStatus.ACTIVE);
         this.manageService.patchJwk(patchStatus);
@@ -239,13 +246,13 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(repo.loadPublicJwks()).isEmpty();
 
         byte[] dek128Material = new DefaultKeyMaterialGenerator().generateKeyMaterial("A128GCM");
-        ManagedJwk generated = this.manageService.createJwk(new JwkEntry("A128GCM", "dek-128", dek128Material));
+        JwkMetadata generated = this.manageService.createJwk(new JwkEntry("A128GCM", "dek-128", dek128Material));
         assertThat(generated.getKty()).isEqualTo("oct");
         assertThat(generated.getAlg()).isEqualTo("A128GCM");
         assertThat(generated.getUse()).isEqualTo("enc");
         assertThat(generated.getHasPrivate()).isTrue();
-        assertThat(this.manageService.listJwks("A256GCM")).extracting(ManagedJwk::getKid).containsExactly("dek-seed");
-        assertThat(this.manageService.listJwks("A128GCM")).extracting(ManagedJwk::getKid).containsExactly("dek-128");
+        assertThat(this.manageService.listJwks("A256GCM")).extracting(JwkMetadata::getKid).containsExactly("dek-seed");
+        assertThat(this.manageService.listJwks("A128GCM")).extracting(JwkMetadata::getKid).containsExactly("dek-128");
         assertThat(this.manageService.listJwks()).hasSize(2);
 
         JweDataCipher cipher = new JweDataCipher(repo, "dek-seed");
@@ -253,7 +260,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(cipher.decrypt(ciphertext)).isEqualTo("hello-world");
 
         // Transition dek-seed to DEPRECATED: cached until TTL expires, then decrypt-only
-        this.manageService.updateJwk(new DefaultManagedJwk("A256GCM", "dek-seed", JwkStatus.DEPRECATED));
+        this.manageService.updateJwk(new DefaultJwkMetadata("A256GCM", "dek-seed", JwkStatus.DEPRECATED));
         assertThat(cipher.encrypt("still-cached")).isNotBlank();
 
         fakeNanos.addAndGet(Duration.ofSeconds(6).toNanos());
@@ -264,7 +271,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
 
         // INSERT_IF_ABSENT restart must NOT overwrite DEPRECATED status back to ACTIVE
         new ManagedJwkRepository(this.manageService, List.of(seedEntry), SeedMode.INSERT_IF_ABSENT);
-        ManagedJwk preserved = this.manageService.loadJwkByKid("dek-seed");
+        JwkMetadata preserved = this.manageService.loadJwkByKid("dek-seed");
         assertThat(preserved).isNotNull();
         assertThat(preserved.getStatus()).isEqualTo(JwkStatus.DEPRECATED);
 

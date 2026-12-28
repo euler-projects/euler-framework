@@ -37,7 +37,7 @@ import java.util.Optional;
 /**
  * {@link JwkRepository} adapter that bridges a lifecycle-aware
  * {@link JwkManageService} onto the runtime lookup contract consumed by
- * cryptographic components ({@code JweDataCipher}, {@code ManagedJwkSource}).
+ * cryptographic components ({@code JweDataCipher}, {@code RepositoryJwkSource}).
  *
  * <h2>Caching behavior</h2>
  * <ul>
@@ -52,7 +52,7 @@ import java.util.Optional;
  *   <li>Set projections ({@link #loadPublicJwks()},
  *       {@link #loadByStatus(JwkStatus)}, {@link #loadAll()}) and fingerprint
  *       probes ({@link #fingerprint()}) pass straight through to
- *       {@link JwkManageService}, letting {@code ManagedJwkSource} manage its
+ *       {@link JwkManageService}, letting {@code RepositoryJwkSource} manage its
  *       own fingerprint-gated snapshot cache.</li>
  * </ul>
  */
@@ -189,6 +189,17 @@ public class ManagedJwkRepository implements JwkRepository {
     }
 
     @Override
+    public @Nullable JwkMetadata getMetadata(String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        return this.manageService.loadJwkByKid(kid);
+    }
+
+    @Override
+    public List<JwkMetadata> loadMetadata(@Nullable String alg) {
+        return this.manageService.listJwks(alg);
+    }
+
+    @Override
     public List<JwkEntry> loadByStatus(JwkStatus status) {
         Assert.notNull(status, "status must not be null");
         return this.manageService.listJwkEntriesByStatus(status);
@@ -207,7 +218,7 @@ public class ManagedJwkRepository implements JwkRepository {
     private void seedInitialEntries(Collection<JwkEntry> initialEntries, SeedMode seedMode) {
         for (JwkEntry seed : initialEntries) {
             Objects.requireNonNull(seed, "seed entry must not be null");
-            ManagedJwk existing = this.manageService.loadJwkByKid(seed.kid());
+            JwkMetadata existing = this.manageService.loadJwkByKid(seed.kid());
             if (seedMode == SeedMode.UPSERT) {
                 if (existing == null) {
                     try {
@@ -235,12 +246,12 @@ public class ManagedJwkRepository implements JwkRepository {
             }
 
             try {
-                ManagedJwk created = this.manageService.createJwk(seed);
+                JwkMetadata created = this.manageService.createJwk(seed);
                 log.info("Seeded JWK into ManagedJwkRepository: kty={}, alg={}, kid={}, status={}",
                         created.getKty(), created.getAlg(), created.getKid(), created.getStatus());
             }
             catch (KeyAlreadyExistsException ex) {
-                ManagedJwk concurrent = this.manageService.loadJwkByKid(seed.kid());
+                JwkMetadata concurrent = this.manageService.loadJwkByKid(seed.kid());
                 if (concurrent != null && !seed.alg().equalsIgnoreCase(concurrent.getAlg())) {
                     throw ex;
                 }

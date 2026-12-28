@@ -20,17 +20,17 @@ import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 
 /**
- * Management-plane and web-facing DTO representation of a managed RFC 7517 JWK,
- * deliberately separated from the internal runtime {@link JwkEntry} snapshot so
- * private or symmetric secret key material never crosses management or HTTP
- * boundaries.
+ * Non-secret metadata descriptor for an RFC 7517 JWK, deliberately separated
+ * from the internal runtime {@link JwkEntry} snapshot so private or symmetric
+ * secret key material never crosses metadata, management, or HTTP boundaries.
  *
- * <p>Following the same design philosophy as {@code EulerOAuth2Client} and
- * {@code AppAttestApp}, nullable getters support partial-update ({@code PATCH})
- * semantics via {@link JwkManageService#patchJwk(ManagedJwk)}: fields left
- * {@code null} denote "unspecified; preserve the persisted value".
+ * <p>Following the same design philosophy as {@code EulerOAuth2Client},
+ * {@code AppAttestApp}, and {@code DataEncryptionPolicy}, nullable getters
+ * also support partial-update ({@code PATCH}) payloads via
+ * {@link JwkManageService#patchJwk(JwkMetadata)}: fields left {@code null}
+ * denote "unspecified; preserve the persisted value".
  */
-public interface ManagedJwk {
+public interface JwkMetadata {
 
     /**
      * Globally unique key identifier ({@code kid}) within the owning store, or
@@ -73,7 +73,7 @@ public interface ManagedJwk {
     @Nullable JwkStatus getStatus();
 
     /**
-     * Hydrates this DTO's non-secret metadata from an immutable
+     * Hydrates this descriptor's non-secret metadata from an immutable
      * {@link JwkEntry} snapshot, deliberately omitting private/secret key
      * material.
      */
