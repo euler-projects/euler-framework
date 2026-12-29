@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.encrypt;
 
 import com.nimbusds.jose.Algorithm;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.PlainHeader;
 import com.nimbusds.jose.PlainObject;
+import org.eulerframework.security.jwk.JwkRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.Assert;
@@ -28,23 +29,23 @@ import java.text.ParseException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Unencrypted JOSE {@link DataCipher} implementing RFC 7515 §6 / RFC 7518 §3.6
+ * Unencrypted JOSE {@link DataEncryptor} implementing RFC 7515 §6 / RFC 7518 §3.6
  * Unsecured JOSE Objects ({@code "alg": "none"}) via {@link PlainObject}:
  * <pre>{@code
  * BASE64URL(UTF8({"alg":"none"})).BASE64URL(UTF8(plaintext)).
  * }</pre>
  *
  * <p>Intended strictly for development, testing and unencrypted historical data
- * interoperability; does not use any {@link KeyRepository}. A {@code WARN} log
+ * interoperability; does not use any {@link JwkRepository}. A {@code WARN} log
  * is emitted when {@link #encrypt(String)} is used so accidental activation in
  * production never goes unnoticed.
  */
-public final class PlainDataCipher implements DataCipher {
+public final class PlainDataEncryptor implements DataEncryptor {
 
     /** Standard JOSE unsecured algorithm identifier ({@code "none"}). */
     public static final String ALGORITHM = Algorithm.NONE.getName();
 
-    private static final Logger log = LoggerFactory.getLogger(PlainDataCipher.class);
+    private static final Logger log = LoggerFactory.getLogger(PlainDataEncryptor.class);
     private static final PlainHeader HEADER = new PlainHeader();
 
     private final AtomicBoolean warnedOnEncrypt = new AtomicBoolean(false);
@@ -53,7 +54,7 @@ public final class PlainDataCipher implements DataCipher {
     public String encrypt(String plaintext) {
         Assert.notNull(plaintext, "plaintext must not be null");
         if (this.warnedOnEncrypt.compareAndSet(false, true)) {
-            log.warn("PlainDataCipher ('alg={}') is active — values are stored unencrypted in JOSE PlainObject format. "
+            log.warn("PlainDataEncryptor ('alg={}') is active — values are stored unencrypted in JOSE PlainObject format. "
                     + "Use only for development or testing.", ALGORITHM);
         }
         PlainObject plainObject = new PlainObject(HEADER, new Payload(plaintext.getBytes(StandardCharsets.UTF_8)));
@@ -71,7 +72,7 @@ public final class PlainDataCipher implements DataCipher {
             throw new IllegalArgumentException("Malformed JOSE PlainObject compact value", ex);
         }
         if (!Algorithm.NONE.equals(plainObject.getHeader().getAlgorithm())) {
-            throw new IllegalStateException("PlainDataCipher received header with alg '"
+            throw new IllegalStateException("PlainDataEncryptor received header with alg '"
                     + plainObject.getHeader().getAlgorithm() + "'");
         }
         byte[] bytes = plainObject.getPayload().toBytes();

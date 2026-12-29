@@ -13,26 +13,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.encrypt;
 
 import org.springframework.security.crypto.encrypt.TextEncryptor;
 
 /**
- * Contract of a string-level cipher, extending Spring Security's
+ * Contract of a string-level data encryptor, extending Spring Security's
  * {@link TextEncryptor} for seamless ecosystem interoperability.
  *
  * <p>An implementation transforms a non-null plaintext {@link String} into a
- * non-null opaque ciphertext {@link String} (typically a self-describing
- * {@link EncryptedEnvelopeCodec envelope}) and back. Implementations are
- * expected to stamp enough algorithm/key identification into their ciphertext
- * so that a {@link DelegatingDataCipher} can pick the right implementation for
+ * non-null opaque ciphertext {@link String} (typically a self-describing JOSE
+ * Compact serialization) and back. Implementations are expected to stamp enough
+ * algorithm/key identification into their ciphertext so that a
+ * {@link DelegatingDataEncryptor} can pick the right implementation for
  * decrypt.
  *
  * <p>Consistent with {@link TextEncryptor}, neither inputs nor return values
  * may be {@code null}; callers dealing with optional values (such as JPA
  * {@code AttributeConverter}s) must handle {@code null} outside this contract.
  */
-public interface DataCipher extends TextEncryptor {
+public interface DataEncryptor extends TextEncryptor {
 
     /** Encrypt the non-null plaintext into a non-null ciphertext. */
     @Override

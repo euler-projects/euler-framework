@@ -15,8 +15,8 @@
  */
 package org.eulerframework.data.convert.encrypt;
 
-import org.eulerframework.security.crypto.DataCipher;
-import org.eulerframework.security.crypto.JweDataCipher;
+import org.eulerframework.security.crypto.encrypt.DataEncryptor;
+import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.keygen.KeyGenerators;
@@ -27,8 +27,8 @@ class AbstractEncryptedAttributeConverterTest {
 
     private static final class StringEncryptedConverter extends AbstractEncryptedAttributeConverter<String> {
 
-        StringEncryptedConverter(DataCipher dataCipher) {
-            super(dataCipher);
+        StringEncryptedConverter(DataEncryptor dataEncryptor) {
+            super(dataEncryptor);
         }
 
         @Override
@@ -43,13 +43,13 @@ class AbstractEncryptedAttributeConverterTest {
     }
 
     @Test
-    void handlesNullOutsideDataCipherAndRoundTripsNonNullValues() {
-        DataCipher cipher = new JweDataCipher(
+    void handlesNullOutsideDataEncryptorAndRoundTripsNonNullValues() {
+        DataEncryptor encryptor = new JweDataEncryptor(
                 InMemoryJwkRepository.builder()
-                        .addKey(JweDataCipher.DEFAULT_ALGORITHM, "k1", KeyGenerators.secureRandom(32).generateKey())
+                        .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k1", KeyGenerators.secureRandom(32).generateKey())
                         .build(),
                 "k1");
-        StringEncryptedConverter converter = new StringEncryptedConverter(cipher);
+        StringEncryptedConverter converter = new StringEncryptedConverter(encryptor);
 
         assertThat(converter.convertToDatabaseColumn(null)).isNull();
         assertThat(converter.convertToEntityAttribute(null)).isNull();

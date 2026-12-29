@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.keygen;
 
 import com.nimbusds.jose.EncryptionMethod;
+import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
 import org.springframework.security.crypto.keygen.BytesKeyGenerator;
 import org.springframework.security.crypto.keygen.KeyGenerators;
 import org.springframework.util.Assert;
@@ -66,7 +67,7 @@ public final class DefaultKeyMaterialGenerator implements KeyMaterialGenerator {
 
     private static Map<String, BytesKeyGenerator> buildDefaultGenerators() {
         Map<String, BytesKeyGenerator> defaults = new LinkedHashMap<>();
-        for (EncryptionMethod method : JweDataCipher.SUPPORTED_ENCRYPTION_METHODS) {
+        for (EncryptionMethod method : JweDataEncryptor.SUPPORTED_ENCRYPTION_METHODS) {
             defaults.put(method.getName().toUpperCase(Locale.ROOT),
                     KeyGenerators.secureRandom(method.cekBitLength() / 8));
         }

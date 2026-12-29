@@ -15,17 +15,22 @@
  */
 package org.eulerframework.security.crypto.web.servlet;
 
+import com.nimbusds.jose.EncryptionMethod;
 import jakarta.servlet.ServletException;
-import org.eulerframework.security.crypto.DataEncryptionManageService;
-import org.eulerframework.security.crypto.DataEncryptionPolicy;
-import org.eulerframework.security.crypto.DefaultDataEncryptionPolicy;
+import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
+import org.eulerframework.security.crypto.policy.DataEncryptionPolicy;
+import org.eulerframework.security.crypto.policy.DataEncryptionPolicySource;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
 import org.eulerframework.security.jwk.JwkMetadata;
+import org.eulerframework.security.jwk.JwkRepository;
+import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.KeyNotFoundException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.util.Assert;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
@@ -33,12 +38,17 @@ import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
 import java.io.IOException;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 /**
- * Functional Spring WebMVC administrative endpoint for managing the persistent
- * default data-encryption policy via {@link DataEncryptionManageService}.
+ * Functional Spring WebMVC administrative endpoint for managing the active
+ * data-encryption policy directly via {@link DataEncryptionPolicySource} and
+ * {@link JwkRepository}.
  *
  * <p>Decoupled from Spring Boot configuration property names: callers (such as
  * {@code euler-boot-autoconfigure}) pass the mount {@code basePath} directly
@@ -46,50 +56,82 @@ import java.util.Objects;
  *
  * <h2>Routes (relative to {@code basePath})</h2>
  * <ul>
- *   <li>{@code GET <basePath>} &mdash; fetch the current {@link DataEncryptionPolicy}</li>
- *   <li>{@code GET <basePath>/algorithms} &mdash; list supported JWA data-encryption algorithms</li>
- *   <li>{@code GET <basePath>/keys} ({@code ?alg=}) &mdash; list {@link JwkMetadata} candidates eligible for binding</li>
- *   <li>{@code PUT <basePath>} &mdash; full-overwrite the data-encryption policy</li>
- *   <li>{@code PATCH <basePath>} &mdash; partially update the data-encryption policy</li>
+ *   <li>{@code GET <basePath>/encryption-policy} &mdash; fetch the current {@link DataEncryptionPolicy}</li>
+ *   <li>{@code PUT <basePath>/encryption-policy} &mdash; full-overwrite the data-encryption policy</li>
+ *   <li>{@code PATCH <basePath>/encryption-policy} &mdash; partially update the data-encryption policy</li>
+ *   <li>{@code GET <basePath>/encryption-algorithms} &mdash; list supported JWA data-encryption algorithms</li>
+ *   <li>{@code GET <basePath>/encryption-keys} ({@code ?alg=}) &mdash; list {@link JwkMetadata} candidates eligible for binding</li>
  * </ul>
  */
 public class DataEncryptionManagementEndpoint {
 
-    private final DataEncryptionManageService dataEncryptionManageService;
+    private static final int MAX_ALG_LENGTH = 64;
+    private static final int MAX_KID_LENGTH = 128;
 
-    public DataEncryptionManagementEndpoint(DataEncryptionManageService dataEncryptionManageService) {
-        this.dataEncryptionManageService = Objects.requireNonNull(
-                dataEncryptionManageService, "dataEncryptionManageService must not be null");
+    private final DataEncryptionPolicySource policySource;
+    private final JwkRepository jwkRepository;
+    private final Set<String> supportedAlgorithms;
+    private final List<String> orderedSupportedAlgorithms;
+
+    public DataEncryptionManagementEndpoint(DataEncryptionPolicySource policySource,
+                                            JwkRepository jwkRepository) {
+        this(policySource, jwkRepository, defaultSupportedAlgorithms());
+    }
+
+    public DataEncryptionManagementEndpoint(DataEncryptionPolicySource policySource,
+                                            JwkRepository jwkRepository,
+                                            Collection<String> supportedAlgorithms) {
+        this.policySource = Objects.requireNonNull(policySource, "policySource must not be null");
+        this.jwkRepository = Objects.requireNonNull(jwkRepository, "jwkRepository must not be null");
+        Assert.notEmpty(supportedAlgorithms, "supportedAlgorithms must not be empty");
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String alg : supportedAlgorithms) {
+            Assert.hasText(alg, "supported algorithm must not be blank");
+            normalized.add(alg.toUpperCase(Locale.ROOT));
+        }
+        this.supportedAlgorithms = Set.copyOf(normalized);
+        this.orderedSupportedAlgorithms = List.copyOf(normalized);
     }
 
     public RouterFunction<ServerResponse> routerFunction(String basePath) {
         String normalized = normalizeBasePath(basePath);
         String prefix = "/".equals(normalized) ? "" : normalized;
         return RouterFunctions.route()
-                .GET(normalized, this::getPolicy)
-                .GET(prefix + "/algorithms", this::listSupportedAlgorithms)
-                .GET(prefix + "/keys", this::listAvailableKeys)
-                .PUT(normalized, this::updatePolicy)
-                .PATCH(normalized, this::patchPolicy)
+                .GET(prefix + "/encryption-policy", this::getPolicy)
+                .PUT(prefix + "/encryption-policy", this::updatePolicy)
+                .PATCH(prefix + "/encryption-policy", this::patchPolicy)
+                .GET(prefix + "/encryption-algorithms", this::listSupportedAlgorithms)
+                .GET(prefix + "/encryption-keys", this::listAvailableKeys)
                 .build();
     }
 
     private ServerResponse getPolicy(ServerRequest request) {
         return ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(this.dataEncryptionManageService.loadPolicy());
+                .body(this.policySource.loadPolicy());
     }
 
     private ServerResponse listSupportedAlgorithms(ServerRequest request) {
         return ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(this.dataEncryptionManageService.supportedAlgorithms());
+                .body(this.orderedSupportedAlgorithms);
     }
 
     private ServerResponse listAvailableKeys(ServerRequest request) {
         String alg = request.param("alg").orElse(null);
         try {
-            List<JwkMetadata> keys = this.dataEncryptionManageService.listAvailableKeys(alg);
+            String filterAlg = null;
+            if (StringUtils.hasText(alg)) {
+                filterAlg = validateAndNormalizeAlg(alg);
+                if (!this.supportedAlgorithms.contains(filterAlg)) {
+                    return ServerResponse.ok()
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(List.of());
+                }
+            }
+            List<JwkMetadata> keys = this.jwkRepository.loadMetadata(filterAlg).stream()
+                    .filter(this::isEligibleEncryptionKey)
+                    .toList();
             return ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(keys);
@@ -100,28 +142,56 @@ public class DataEncryptionManagementEndpoint {
     }
 
     private ServerResponse updatePolicy(ServerRequest request) {
-        DefaultDataEncryptionPolicy payload = readBody(request, DefaultDataEncryptionPolicy.class);
+        PolicyUpdatePayload payload = readBody(request, PolicyUpdatePayload.class);
         try {
-            DataEncryptionPolicy updated = this.dataEncryptionManageService.updatePolicy(payload);
+            if (payload.enabled() == null) {
+                throw new IllegalArgumentException("enabled must not be null");
+            }
+            DataEncryptionPolicy resolved = validateAndResolvePolicy(
+                    payload.enabled(), payload.alg(), payload.kid());
+            DataEncryptionPolicy saved = this.policySource.savePolicy(resolved);
             return ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(updated);
+                    .body(saved);
         }
         catch (KeyNotFoundException | IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
         }
         catch (IllegalKeyStateTransitionException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ex.getMessage(), ex);
+        }
+        catch (UnsupportedOperationException ex) {
+            throw new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), ex);
         }
     }
 
     private ServerResponse patchPolicy(ServerRequest request) {
-        DefaultDataEncryptionPolicy payload = readBody(request, DefaultDataEncryptionPolicy.class);
+        PolicyUpdatePayload payload = readBody(request, PolicyUpdatePayload.class);
         try {
-            DataEncryptionPolicy patched = this.dataEncryptionManageService.patchPolicy(payload);
+            DataEncryptionPolicy current = this.policySource.loadPolicy();
+            boolean effectiveEnabled = payload.enabled() != null
+                    ? payload.enabled()
+                    : current.enabled();
+            String effectiveKid = payload.kid() != null
+                    ? payload.kid()
+                    : current.kid();
+            String effectiveAlg;
+            if (payload.alg() != null) {
+                effectiveAlg = payload.alg();
+            }
+            else if (payload.kid() != null && !Objects.equals(payload.kid(), current.kid())) {
+                effectiveAlg = null;
+            }
+            else {
+                effectiveAlg = current.alg();
+            }
+
+            DataEncryptionPolicy resolved = validateAndResolvePolicy(
+                    effectiveEnabled, effectiveAlg, effectiveKid);
+            DataEncryptionPolicy saved = this.policySource.savePolicy(resolved);
             return ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(patched);
+                    .body(saved);
         }
         catch (KeyNotFoundException | IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
@@ -129,6 +199,66 @@ public class DataEncryptionManagementEndpoint {
         catch (IllegalKeyStateTransitionException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ex.getMessage(), ex);
         }
+        catch (UnsupportedOperationException ex) {
+            throw new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), ex);
+        }
+    }
+
+    private boolean isEligibleEncryptionKey(JwkMetadata key) {
+        if (key.getStatus() != JwkStatus.ACTIVE) {
+            return false;
+        }
+        if (Boolean.FALSE.equals(key.getHasPrivate())) {
+            return false;
+        }
+        String keyAlg = key.getAlg();
+        return StringUtils.hasText(key.getKid())
+                && StringUtils.hasText(keyAlg)
+                && this.supportedAlgorithms.contains(keyAlg.toUpperCase(Locale.ROOT));
+    }
+
+    private DataEncryptionPolicy validateAndResolvePolicy(boolean enabled,
+                                                          @Nullable String requestedAlg,
+                                                          @Nullable String requestedKid) {
+        if (!enabled) {
+            return DataEncryptionPolicy.DISABLED;
+        }
+        if (!StringUtils.hasText(requestedKid)) {
+            throw new IllegalArgumentException("kid is required when data encryption is enabled");
+        }
+        String validKid = validateKid(requestedKid);
+        JwkMetadata key = this.jwkRepository.getMetadata(validKid);
+        if (key == null) {
+            throw new KeyNotFoundException(validKid);
+        }
+        if (key.getStatus() != JwkStatus.ACTIVE) {
+            throw new IllegalKeyStateTransitionException("Key '" + validKid
+                    + "' has status " + key.getStatus()
+                    + " and cannot be bound to active data encryption; choose an ACTIVE key");
+        }
+        if (Boolean.FALSE.equals(key.getHasPrivate())) {
+            throw new IllegalArgumentException("Key '" + validKid
+                    + "' does not contain secret key material and cannot be bound to data encryption");
+        }
+        String keyAlg = validateAndNormalizeAlg(
+                Objects.requireNonNull(key.getAlg(), "Persisted key has null alg"));
+        if (!this.supportedAlgorithms.contains(keyAlg)) {
+            throw new IllegalArgumentException("Key '" + validKid + "' uses algorithm '" + keyAlg
+                    + "', which is not a supported data-encryption algorithm; supported: "
+                    + this.orderedSupportedAlgorithms);
+        }
+        if (StringUtils.hasText(requestedAlg)) {
+            String normalizedRequestedAlg = validateAndNormalizeAlg(requestedAlg);
+            if (!this.supportedAlgorithms.contains(normalizedRequestedAlg)) {
+                throw new IllegalArgumentException("Unsupported data-encryption algorithm '" + requestedAlg
+                        + "'; supported: " + this.orderedSupportedAlgorithms);
+            }
+            if (!keyAlg.equals(normalizedRequestedAlg)) {
+                throw new IllegalArgumentException("Key '" + validKid + "' belongs to algorithm '"
+                        + keyAlg + "', expected '" + normalizedRequestedAlg + "'");
+            }
+        }
+        return DataEncryptionPolicy.enabled(keyAlg, validKid);
     }
 
     private static <T> T readBody(ServerRequest request, Class<T> bodyType) {
@@ -147,5 +277,45 @@ public class DataEncryptionManagementEndpoint {
             throw new IllegalArgumentException("basePath must not end with '/': '" + basePath + "'");
         }
         return path.startsWith("/") ? path : "/" + path;
+    }
+
+    private static String validateAndNormalizeAlg(String alg) {
+        Assert.hasText(alg, "alg must not be blank");
+        if (alg.length() > MAX_ALG_LENGTH) {
+            throw new IllegalArgumentException("alg exceeds maximum length of " + MAX_ALG_LENGTH + " characters");
+        }
+        for (int i = 0; i < alg.length(); i++) {
+            char c = alg.charAt(i);
+            if (c <= 0x1F || c == 0x7F || Character.isWhitespace(c)) {
+                throw new IllegalArgumentException("alg must not contain whitespace or control characters");
+            }
+        }
+        return alg.toUpperCase(Locale.ROOT);
+    }
+
+    private static String validateKid(@Nullable String kid) {
+        Assert.hasText(kid, "kid must not be blank");
+        String nonNullKid = Objects.requireNonNull(kid);
+        if (nonNullKid.length() > MAX_KID_LENGTH) {
+            throw new IllegalArgumentException("kid exceeds maximum length of " + MAX_KID_LENGTH + " characters");
+        }
+        for (int i = 0; i < nonNullKid.length(); i++) {
+            char c = nonNullKid.charAt(i);
+            if (c <= 0x1F || c == 0x7F || c == '/' || Character.isWhitespace(c)) {
+                throw new IllegalArgumentException("kid must not contain whitespace, '/' or control characters");
+            }
+        }
+        return nonNullKid;
+    }
+
+    private static List<String> defaultSupportedAlgorithms() {
+        return JweDataEncryptor.SUPPORTED_ENCRYPTION_METHODS.stream()
+                .map(EncryptionMethod::getName)
+                .toList();
+    }
+
+    private record PolicyUpdatePayload(@Nullable Boolean enabled,
+                                       @Nullable String alg,
+                                       @Nullable String kid) {
     }
 }

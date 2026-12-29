@@ -35,7 +35,7 @@ import java.util.List;
  * <ul>
  *   <li><b>Point lookup by {@code kid}</b> ({@link #getJwk(String)},
  *       {@link #getJwk(String, String)}) &mdash; used on hot encryption,
- *       decryption, and KEK unwrap paths (e.g. {@code JweDataCipher},
+ *       decryption, and KEK unwrap paths (e.g. {@code JweDataEncryptor},
  *       {@code JweJwkProtector}).</li>
  *   <li><b>Public-only reads</b> ({@link #getPublicJwk(String)},
  *       {@link #loadPublicJwks()}) &mdash; read only public key material without

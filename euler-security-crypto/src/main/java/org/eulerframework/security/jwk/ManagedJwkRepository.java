@@ -37,7 +37,7 @@ import java.util.Optional;
 /**
  * {@link JwkRepository} adapter that bridges a lifecycle-aware
  * {@link JwkManageService} onto the runtime lookup contract consumed by
- * cryptographic components ({@code JweDataCipher}, {@code RepositoryJwkSource}).
+ * cryptographic components ({@code JweDataEncryptor}, {@code RepositoryJwkSource}).
  *
  * <h2>Caching behavior</h2>
  * <ul>

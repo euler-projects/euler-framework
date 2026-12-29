@@ -16,7 +16,7 @@
 package org.eulerframework.data.convert.encrypt;
 
 import jakarta.persistence.AttributeConverter;
-import org.eulerframework.security.crypto.DataCipher;
+import org.eulerframework.security.crypto.encrypt.DataEncryptor;
 import org.springframework.util.Assert;
 
 /**
@@ -25,10 +25,10 @@ import org.springframework.util.Assert;
  * <p>
  * Subclasses only need to implement the domain-specific
  * {@code T <-> plaintext String} mapping via {@link #serialize(Object)} and
- * {@link #deserialize(String)}. Encryption, envelope framing and cipher
- * dispatch are fully handled by the injected {@link DataCipher}.
+ * {@link #deserialize(String)}. Encryption, envelope framing and encryptor
+ * dispatch are fully handled by the injected {@link DataEncryptor}.
  * <p>
- * The {@link DataCipher} bean consumed here is wired uniformly for the whole
+ * The {@link DataEncryptor} bean consumed here is wired uniformly for the whole
  * persistence layer by the {@code euler.security.crypto} auto-configuration,
  * so every subclass of this converter shares the same key-rotation and
  * algorithm-fallback semantics regardless of which entity attribute it encrypts.
@@ -37,11 +37,11 @@ import org.springframework.util.Assert;
  */
 public abstract class AbstractEncryptedAttributeConverter<T> implements AttributeConverter<T, String> {
 
-    private final DataCipher dataCipher;
+    private final DataEncryptor dataEncryptor;
 
-    protected AbstractEncryptedAttributeConverter(DataCipher dataCipher) {
-        Assert.notNull(dataCipher, "dataCipher is required");
-        this.dataCipher = dataCipher;
+    protected AbstractEncryptedAttributeConverter(DataEncryptor dataEncryptor) {
+        Assert.notNull(dataEncryptor, "dataEncryptor is required");
+        this.dataEncryptor = dataEncryptor;
     }
 
     /** Serialize the domain value into its plaintext {@link String} form. */
@@ -59,7 +59,7 @@ public abstract class AbstractEncryptedAttributeConverter<T> implements Attribut
         if (plaintext == null) {
             return null;
         }
-        return this.dataCipher.encrypt(plaintext);
+        return this.dataEncryptor.encrypt(plaintext);
     }
 
     @Override
@@ -67,6 +67,6 @@ public abstract class AbstractEncryptedAttributeConverter<T> implements Attribut
         if (dbData == null) {
             return null;
         }
-        return deserialize(this.dataCipher.decrypt(dbData));
+        return deserialize(this.dataEncryptor.decrypt(dbData));
     }
 }

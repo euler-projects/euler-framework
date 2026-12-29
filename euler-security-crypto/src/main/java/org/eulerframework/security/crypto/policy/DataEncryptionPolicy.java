@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.policy;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
@@ -22,36 +22,36 @@ import java.util.Locale;
 
 /**
  * Immutable runtime snapshot of the active data-encryption policy consumed by
- * {@link DelegatingDataCipher}.
+ * {@code DelegatingDataEncryptor}.
  *
  * <ul>
  *   <li>When {@code enabled == false} ({@link #DISABLED}): {@code alg} and
  *       {@code kid} are both {@code null}; new writes emit RFC 7515 Unsecured
- *       JOSE via {@link PlainDataCipher} ({@code "alg": "none"}), while
+ *       JOSE via {@code PlainDataEncryptor} ({@code "alg": "none"}), while
  *       existing encrypted values continue to decrypt via their embedded
  *       {@code kid}.</li>
  *   <li>When {@code enabled == true}: {@code alg} (normalized upper-case JWA
  *       algorithm identifier, e.g. {@code "A256GCM"}) and {@code kid} are both
- *       non-blank, directing new writes to {@link KeyedDataCipher#encrypt(String, String)}.</li>
+ *       non-blank, directing new writes to {@code KeyedDataEncryptor#encrypt(String, String)}.</li>
  * </ul>
  *
  * @param enabled whether data encryption is active for new writes
  * @param alg     target encryption algorithm when {@code enabled}, or {@code null} when disabled
- * @param kid     target {@code kid} in {@link KeyRepository} when {@code enabled}, or {@code null} when disabled
+ * @param kid     target {@code kid} in {@link org.eulerframework.security.jwk.JwkRepository} when {@code enabled}, or {@code null} when disabled
  */
-public record DataEncryptionSpec(boolean enabled, @Nullable String alg, @Nullable String kid) {
+public record DataEncryptionPolicy(boolean enabled, @Nullable String alg, @Nullable String kid) {
 
     /** Canonical disabled (plaintext mode) policy snapshot. */
-    public static final DataEncryptionSpec DISABLED = new DataEncryptionSpec(false, null, null);
+    public static final DataEncryptionPolicy DISABLED = new DataEncryptionPolicy(false, null, null);
 
     /** Creates an enabled policy snapshot with upper-case normalized {@code alg}. */
-    public static DataEncryptionSpec enabled(String alg, String kid) {
+    public static DataEncryptionPolicy enabled(String alg, String kid) {
         Assert.hasText(alg, "alg must not be blank when data encryption is enabled");
         Assert.hasText(kid, "kid must not be blank when data encryption is enabled");
-        return new DataEncryptionSpec(true, alg.toUpperCase(Locale.ROOT), kid);
+        return new DataEncryptionPolicy(true, alg.toUpperCase(Locale.ROOT), kid);
     }
 
-    public DataEncryptionSpec {
+    public DataEncryptionPolicy {
         if (enabled) {
             Assert.hasText(alg, "alg must not be blank when data encryption is enabled");
             Assert.hasText(kid, "kid must not be blank when data encryption is enabled");

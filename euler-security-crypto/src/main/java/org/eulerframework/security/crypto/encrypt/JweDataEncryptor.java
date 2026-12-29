@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.encrypt;
 
 import com.nimbusds.jose.EncryptionMethod;
 import com.nimbusds.jose.JOSEException;
@@ -37,13 +37,13 @@ import java.util.function.Supplier;
 
 /**
  * Standard RFC 7516 JWE Compact Serialization implementation of
- * {@link KeyedDataCipher} using RFC 7518 §4.5 Direct Encryption
+ * {@link KeyedDataEncryptor} using RFC 7518 §4.5 Direct Encryption
  * ({@code "alg": "dir"}) with a symmetric JWA {@link EncryptionMethod}
  * (default {@link EncryptionMethod#A256GCM} / {@code "A256GCM"}).
  *
  * <p>Decoupled from key-level {@code primary} flags: callers either invoke
  * {@link #encrypt(String, String)} with an explicit {@code kid} (used by
- * {@link DelegatingDataCipher}) or construct a standalone instance with a
+ * {@link DelegatingDataEncryptor}) or construct a standalone instance with a
  * fixed {@code encryptionKid} / dynamic {@link Supplier} for dedicated
  * business scenarios.
  *
@@ -55,7 +55,7 @@ import java.util.function.Supplier;
  * Per RFC 7516 §5.1, the Base64URL-encoded JWE Protected Header is authenticated
  * as AEAD Additional Authenticated Data (AAD), preventing header tampering.
  */
-public final class JweDataCipher implements KeyedDataCipher {
+public final class JweDataEncryptor implements KeyedDataEncryptor {
 
     /** Default JWA content encryption algorithm ({@code "A256GCM"}). */
     public static final String DEFAULT_ALGORITHM = EncryptionMethod.A256GCM.getName();
@@ -76,51 +76,51 @@ public final class JweDataCipher implements KeyedDataCipher {
     private final @Nullable Supplier<String> encryptionKidSupplier;
 
     /**
-     * Construct a {@code JweDataCipher} using {@link EncryptionMethod#A256GCM}
+     * Construct a {@code JweDataEncryptor} using {@link EncryptionMethod#A256GCM}
      * without a bound default {@code encryptionKid} (intended for registration
-     * inside {@link DelegatingDataCipher}, which invokes
+     * inside {@link DelegatingDataEncryptor}, which invokes
      * {@link #encrypt(String, String)}).
      */
-    public JweDataCipher(JwkRepository keys) {
+    public JweDataEncryptor(JwkRepository keys) {
         this(EncryptionMethod.A256GCM, keys, (Supplier<String>) null);
     }
 
     /**
-     * Construct a {@code JweDataCipher} for the given JWA
+     * Construct a {@code JweDataEncryptor} for the given JWA
      * {@link EncryptionMethod} without a bound default {@code encryptionKid}
-     * (intended for registration inside {@link DelegatingDataCipher}).
+     * (intended for registration inside {@link DelegatingDataEncryptor}).
      */
-    public JweDataCipher(EncryptionMethod encryptionMethod, JwkRepository keys) {
+    public JweDataEncryptor(EncryptionMethod encryptionMethod, JwkRepository keys) {
         this(encryptionMethod, keys, (Supplier<String>) null);
     }
 
     /**
-     * Construct a standalone {@code JweDataCipher} using
+     * Construct a standalone {@code JweDataEncryptor} using
      * {@link EncryptionMethod#A256GCM} bound to a fixed {@code encryptionKid}
      * for {@link #encrypt(String)}.
      */
-    public JweDataCipher(JwkRepository keys, String encryptionKid) {
+    public JweDataEncryptor(JwkRepository keys, String encryptionKid) {
         this(EncryptionMethod.A256GCM, keys, encryptionKid);
     }
 
     /**
-     * Construct a standalone {@code JweDataCipher} for the given JWA
+     * Construct a standalone {@code JweDataEncryptor} for the given JWA
      * {@link EncryptionMethod} bound to a fixed {@code encryptionKid} for
      * {@link #encrypt(String)}.
      */
-    public JweDataCipher(EncryptionMethod encryptionMethod, JwkRepository keys, String encryptionKid) {
+    public JweDataEncryptor(EncryptionMethod encryptionMethod, JwkRepository keys, String encryptionKid) {
         this(encryptionMethod, keys, () -> encryptionKid);
         Assert.hasText(encryptionKid, "encryptionKid must not be blank");
     }
 
     /**
-     * Construct a {@code JweDataCipher} for the given JWA
+     * Construct a {@code JweDataEncryptor} for the given JWA
      * {@link EncryptionMethod} with an optional dynamic {@code encryptionKidSupplier}
      * consulted by {@link #encrypt(String)}.
      */
-    public JweDataCipher(EncryptionMethod encryptionMethod,
-                         JwkRepository keys,
-                         @Nullable Supplier<String> encryptionKidSupplier) {
+    public JweDataEncryptor(EncryptionMethod encryptionMethod,
+                            JwkRepository keys,
+                            @Nullable Supplier<String> encryptionKidSupplier) {
         this.encryptionMethod = Objects.requireNonNull(encryptionMethod, "encryptionMethod must not be null");
         this.keys = Objects.requireNonNull(keys, "keys must not be null");
         this.encryptionKidSupplier = encryptionKidSupplier;
@@ -139,7 +139,7 @@ public final class JweDataCipher implements KeyedDataCipher {
     public String encrypt(String plaintext) {
         Assert.notNull(plaintext, "plaintext must not be null");
         if (this.encryptionKidSupplier == null) {
-            throw new IllegalStateException("JweDataCipher (" + this.encryptionMethod.getName()
+            throw new IllegalStateException("JweDataEncryptor (" + this.encryptionMethod.getName()
                     + ") has no default encryptionKid configured; supply an encryptionKid or call encrypt(plaintext, kid)");
         }
         String kid = this.encryptionKidSupplier.get();
@@ -185,11 +185,11 @@ public final class JweDataCipher implements KeyedDataCipher {
 
         JWEHeader header = jweObject.getHeader();
         if (!JWEAlgorithm.DIR.equals(header.getAlgorithm())) {
-            throw new IllegalStateException("JweDataCipher (" + this.encryptionMethod.getName()
+            throw new IllegalStateException("JweDataEncryptor (" + this.encryptionMethod.getName()
                     + ") expects JWE alg 'dir', got '" + header.getAlgorithm() + "'");
         }
         if (!this.encryptionMethod.equals(header.getEncryptionMethod())) {
-            throw new IllegalStateException("JweDataCipher (" + this.encryptionMethod.getName()
+            throw new IllegalStateException("JweDataEncryptor (" + this.encryptionMethod.getName()
                     + ") received JWE with enc '" + header.getEncryptionMethod() + "'");
         }
         String kid = header.getKeyID();

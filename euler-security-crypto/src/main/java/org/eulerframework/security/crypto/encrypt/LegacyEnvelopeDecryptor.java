@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.encrypt;
 
 import com.nimbusds.jose.EncryptionMethod;
 import com.nimbusds.jose.util.JSONObjectUtils;
@@ -46,7 +46,7 @@ import java.util.Map;
  * </ul>
  *
  * <p>Read-only in production: new writes always emit standard JOSE
- * ({@link JweDataCipher} or {@link PlainDataCipher}).
+ * ({@link JweDataEncryptor} or {@link PlainDataEncryptor}).
  */
 final class LegacyEnvelopeDecryptor {
 

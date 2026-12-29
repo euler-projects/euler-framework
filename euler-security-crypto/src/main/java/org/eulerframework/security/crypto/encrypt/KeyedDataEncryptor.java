@@ -13,21 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+package org.eulerframework.security.crypto.encrypt;
+
+import org.eulerframework.security.jwk.JwkRepository;
+import org.eulerframework.security.jwk.JwkStatus;
 
 /**
- * Extension of {@link DataCipher} for algorithms that encrypt using an
- * explicit key identifier ({@code kid}) resolved from a {@link KeyRepository}.
+ * Extension of {@link DataEncryptor} for algorithms that encrypt using an
+ * explicit key identifier ({@code kid}) resolved from a {@link JwkRepository}.
  *
- * <p>Allows policy-driven dispatchers such as {@link DelegatingDataCipher} to
- * supply the active {@code kid} dynamically on each {@link #encrypt(String, String)}
- * invocation without coupling {@link KeyRepository} to a consumer-specific
- * {@code primary} designation.
+ * <p>Allows policy-driven dispatchers such as {@link DelegatingDataEncryptor}
+ * to supply the active {@code kid} dynamically on each
+ * {@link #encrypt(String, String)} invocation without coupling
+ * {@link JwkRepository} to a consumer-specific {@code primary} designation.
  */
-public interface KeyedDataCipher extends DataCipher {
+public interface KeyedDataEncryptor extends DataEncryptor {
 
     /**
-     * Encrypts {@code plaintext} using the {@link KeyStatus#ACTIVE} key
+     * Encrypts {@code plaintext} using the {@link JwkStatus#ACTIVE} key
      * identified by {@code kid}.
      *
      * @param plaintext non-null plaintext string

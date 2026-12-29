@@ -24,8 +24,8 @@ import java.time.Instant;
  * from the internal runtime {@link JwkEntry} snapshot so private or symmetric
  * secret key material never crosses metadata, management, or HTTP boundaries.
  *
- * <p>Following the same design philosophy as {@code EulerOAuth2Client},
- * {@code AppAttestApp}, and {@code DataEncryptionPolicy}, nullable getters
+ * <p>Following the same design philosophy as {@code EulerOAuth2Client} and
+ * {@code AppAttestApp}, nullable getters
  * also support partial-update ({@code PATCH}) payloads via
  * {@link JwkManageService#patchJwk(JwkMetadata)}: fields left {@code null}
  * denote "unspecified; preserve the persisted value".

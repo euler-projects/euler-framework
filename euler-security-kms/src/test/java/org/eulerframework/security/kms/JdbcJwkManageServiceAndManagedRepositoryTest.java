@@ -25,8 +25,8 @@ import com.nimbusds.jose.jwk.JWKMatcher;
 import com.nimbusds.jose.jwk.JWKSelector;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
-import org.eulerframework.security.crypto.DefaultKeyMaterialGenerator;
-import org.eulerframework.security.crypto.JweDataCipher;
+import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
+import org.eulerframework.security.crypto.keygen.DefaultKeyMaterialGenerator;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.eulerframework.security.jwk.JwkEntry;
@@ -255,17 +255,17 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.manageService.listJwks("A128GCM")).extracting(JwkMetadata::getKid).containsExactly("dek-128");
         assertThat(this.manageService.listJwks()).hasSize(2);
 
-        JweDataCipher cipher = new JweDataCipher(repo, "dek-seed");
-        String ciphertext = cipher.encrypt("hello-world");
-        assertThat(cipher.decrypt(ciphertext)).isEqualTo("hello-world");
+        JweDataEncryptor encryptor = new JweDataEncryptor(repo, "dek-seed");
+        String ciphertext = encryptor.encrypt("hello-world");
+        assertThat(encryptor.decrypt(ciphertext)).isEqualTo("hello-world");
 
         // Transition dek-seed to DEPRECATED: cached until TTL expires, then decrypt-only
         this.manageService.updateJwk(new DefaultJwkMetadata("A256GCM", "dek-seed", JwkStatus.DEPRECATED));
-        assertThat(cipher.encrypt("still-cached")).isNotBlank();
+        assertThat(encryptor.encrypt("still-cached")).isNotBlank();
 
         fakeNanos.addAndGet(Duration.ofSeconds(6).toNanos());
-        assertThat(cipher.decrypt(ciphertext)).isEqualTo("hello-world");
-        assertThatThrownBy(() -> cipher.encrypt("blocked-after-deprecate"))
+        assertThat(encryptor.decrypt(ciphertext)).isEqualTo("hello-world");
+        assertThatThrownBy(() -> encryptor.encrypt("blocked-after-deprecate"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DEPRECATED");
 

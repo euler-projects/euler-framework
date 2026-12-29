@@ -13,21 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.crypto;
+@NullMarked
+package org.eulerframework.security.crypto.policy;
 
-/**
- * Strategy for generating fresh raw symmetric key material for a given keyed
- * encryption algorithm (for example when minting new DEKs in
- * {@code CryptoKeyManagementController}).
- */
-@FunctionalInterface
-public interface KeyMaterialGenerator {
-
-    /**
-     * Generate fresh cryptographically random key material suitable for
-     * {@code alg} (matched case-insensitively).
-     *
-     * @throws IllegalArgumentException if {@code alg} is unknown or unsupported
-     */
-    byte[] generateKeyMaterial(String alg);
-}
+import org.jspecify.annotations.NullMarked;

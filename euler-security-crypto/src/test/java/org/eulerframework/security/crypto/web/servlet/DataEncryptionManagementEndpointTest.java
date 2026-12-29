@@ -15,13 +15,17 @@
  */
 package org.eulerframework.security.crypto.web.servlet;
 
+import com.google.common.base.Ticker;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
-import org.eulerframework.security.crypto.SettingDataEncryptionManageService;
+import org.eulerframework.security.crypto.policy.DataEncryptionPolicy;
+import org.eulerframework.security.crypto.policy.DataEncryptionPolicySource;
+import org.eulerframework.security.crypto.policy.InMemoryDataEncryptionPolicySource;
+import org.eulerframework.security.crypto.policy.SettingStoreDataEncryptionPolicySource;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.eulerframework.security.jwk.JwkEntry;
@@ -32,8 +36,8 @@ import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.KeyAlreadyExistsException;
 import org.eulerframework.security.jwk.KeyNotFoundException;
 import org.eulerframework.security.jwk.ManagedJwkRepository;
-import org.eulerframework.setting.DefaultSettingService;
 import org.eulerframework.setting.InMemorySettingStore;
+import org.eulerframework.setting.SettingStore;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,11 +51,13 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Duration;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -64,24 +70,25 @@ class DataEncryptionManagementEndpointTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private InMemoryJwkManageServiceStub jwkManageService;
+    private SettingStore settingStore;
     private DataEncryptionManagementEndpoint endpoint;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         this.jwkManageService = new InMemoryJwkManageServiceStub();
-        SettingDataEncryptionManageService encryptionManageService = new SettingDataEncryptionManageService(
-                new DefaultSettingService(new InMemorySettingStore()),
-                new ManagedJwkRepository(this.jwkManageService));
+        this.settingStore = new InMemorySettingStore();
+        DataEncryptionPolicySource policySource = new SettingStoreDataEncryptionPolicySource(this.settingStore);
+        JwkRepository jwkRepository = new ManagedJwkRepository(this.jwkManageService);
 
-        this.endpoint = new DataEncryptionManagementEndpoint(encryptionManageService);
-        this.mockMvc = MockMvcBuilders.routerFunctions(this.endpoint.routerFunction("/crypto/encryption")).build();
+        this.endpoint = new DataEncryptionManagementEndpoint(policySource, jwkRepository);
+        this.mockMvc = MockMvcBuilders.routerFunctions(this.endpoint.routerFunction("/crypto")).build();
     }
 
     @Test
     void dataEncryptionPolicyEndpointsEnforceKeyValidationAndSupportPutAndPatch() throws Exception {
         // 1. Default policy starts disabled (plaintext mode) and exposes supported algorithms
-        MvcResult initialPolicyRes = this.mockMvc.perform(get("/crypto/encryption"))
+        MvcResult initialPolicyRes = this.mockMvc.perform(get("/crypto/encryption-policy"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode initialPolicy = JSON.readTree(initialPolicyRes.getResponse().getContentAsString());
@@ -89,7 +96,7 @@ class DataEncryptionManagementEndpointTest {
         assertThat(initialPolicy.get("alg").isNull()).isTrue();
         assertThat(initialPolicy.get("kid").isNull()).isTrue();
 
-        MvcResult algsRes = this.mockMvc.perform(get("/crypto/encryption/algorithms"))
+        MvcResult algsRes = this.mockMvc.perform(get("/crypto/encryption-algorithms"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode algsJson = JSON.readTree(algsRes.getResponse().getContentAsString());
@@ -110,8 +117,8 @@ class DataEncryptionManagementEndpointTest {
                 .generate();
         this.jwkManageService.createJwk(new JwkEntry(ecKey, JwkStatus.ACTIVE));
 
-        // 2b. GET /crypto/encryption/keys returns ONLY eligible ACTIVE symmetric keys without key material
-        MvcResult allAvailableRes = this.mockMvc.perform(get("/crypto/encryption/keys"))
+        // 2b. GET /crypto/encryption-keys returns ONLY eligible ACTIVE symmetric keys without key material
+        MvcResult allAvailableRes = this.mockMvc.perform(get("/crypto/encryption-keys"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode allAvailable = JSON.readTree(allAvailableRes.getResponse().getContentAsString());
@@ -119,7 +126,7 @@ class DataEncryptionManagementEndpointTest {
         assertThat(allAvailable.toString()).contains("\"k1\"", "\"k2\"", "\"k128\"")
                 .doesNotContain("k-pending", "k-deprecated", "k-retired", "ec-sig-1", "\"k\":");
 
-        MvcResult a128Res = this.mockMvc.perform(get("/crypto/encryption/keys").param("alg", "a128gcm"))
+        MvcResult a128Res = this.mockMvc.perform(get("/crypto/encryption-keys").param("alg", "a128gcm"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode a128Keys = JSON.readTree(a128Res.getResponse().getContentAsString());
@@ -128,16 +135,16 @@ class DataEncryptionManagementEndpointTest {
         assertThat(a128Keys.get(0).get("alg").asString()).isEqualTo("A128GCM");
         assertThat(a128Keys.get(0).get("status").asString()).isEqualTo("ACTIVE");
 
-        MvcResult unsupportedAlgRes = this.mockMvc.perform(get("/crypto/encryption/keys").param("alg", "ES256"))
+        MvcResult unsupportedAlgRes = this.mockMvc.perform(get("/crypto/encryption-keys").param("alg", "ES256"))
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(JSON.readTree(unsupportedAlgRes.getResponse().getContentAsString())).isEmpty();
 
-        this.mockMvc.perform(get("/crypto/encryption/keys").param("alg", "bad alg"))
+        this.mockMvc.perform(get("/crypto/encryption-keys").param("alg", "bad alg"))
                 .andExpect(status().isBadRequest());
 
-        // 3. Enable data encryption bound to k1 via PUT /crypto/encryption
-        MvcResult enablePolicyRes = this.mockMvc.perform(put("/crypto/encryption")
+        // 3. Enable data encryption bound to k1 via PUT /crypto/encryption-policy
+        MvcResult enablePolicyRes = this.mockMvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":true,\"alg\":\"A256GCM\",\"kid\":\"k1\"}"))
                 .andExpect(status().isOk())
@@ -147,8 +154,8 @@ class DataEncryptionManagementEndpointTest {
         assertThat(enabledPolicy.get("alg").asString()).isEqualTo("A256GCM");
         assertThat(enabledPolicy.get("kid").asString()).isEqualTo("k1");
 
-        // 4. Switch data encryption to k2 via PATCH /crypto/encryption
-        MvcResult rotatePolicyRes = this.mockMvc.perform(patch("/crypto/encryption")
+        // 4. Switch data encryption to k2 via PATCH /crypto/encryption-policy
+        MvcResult rotatePolicyRes = this.mockMvc.perform(patch("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"kid\":\"k2\"}"))
                 .andExpect(status().isOk())
@@ -157,17 +164,17 @@ class DataEncryptionManagementEndpointTest {
                 .isEqualTo("k2");
 
         // 5. Binding encryption to RETIRED key -> 409 Conflict; unknown key -> 400 Bad Request
-        this.mockMvc.perform(put("/crypto/encryption")
+        this.mockMvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":true,\"alg\":\"A256GCM\",\"kid\":\"k-retired\"}"))
                 .andExpect(status().isConflict());
-        this.mockMvc.perform(put("/crypto/encryption")
+        this.mockMvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":true,\"alg\":\"A256GCM\",\"kid\":\"non-existent\"}"))
                 .andExpect(status().isBadRequest());
 
         // 6. Disabling clears alg/kid back to plaintext mode
-        MvcResult disableRes = this.mockMvc.perform(put("/crypto/encryption")
+        MvcResult disableRes = this.mockMvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":false}"))
                 .andExpect(status().isOk())
@@ -179,40 +186,85 @@ class DataEncryptionManagementEndpointTest {
     }
 
     @Test
+    void settingStorePolicySourceSupportsTtlCachingDirectLoadAndInsertIfAbsent() {
+        SettingStore sharedStore = new InMemorySettingStore();
+        AtomicLong nanosNodeA = new AtomicLong();
+        AtomicLong nanosNodeB = new AtomicLong();
+        Ticker tickerA = new Ticker() {
+            @Override
+            public long read() {
+                return nanosNodeA.get();
+            }
+        };
+        Ticker tickerB = new Ticker() {
+            @Override
+            public long read() {
+                return nanosNodeB.get();
+            }
+        };
+
+        SettingStoreDataEncryptionPolicySource nodeA = new SettingStoreDataEncryptionPolicySource(
+                sharedStore,
+                SettingStoreDataEncryptionPolicySource.DEFAULT_NAMESPACE,
+                SettingStoreDataEncryptionPolicySource.DEFAULT_SETTING_KEY,
+                Duration.ofSeconds(5),
+                tickerA);
+        SettingStoreDataEncryptionPolicySource nodeB = new SettingStoreDataEncryptionPolicySource(
+                sharedStore,
+                SettingStoreDataEncryptionPolicySource.DEFAULT_NAMESPACE,
+                SettingStoreDataEncryptionPolicySource.DEFAULT_SETTING_KEY,
+                Duration.ofSeconds(5),
+                tickerB);
+
+        assertThat(nodeA.getPolicy()).isEqualTo(DataEncryptionPolicy.DISABLED);
+        assertThat(nodeB.getPolicy()).isEqualTo(DataEncryptionPolicy.DISABLED);
+
+        DataEncryptionPolicy initial = DataEncryptionPolicy.enabled("A256GCM", "k1");
+        assertThat(nodeA.initializeIfAbsent(initial)).isTrue();
+        assertThat(nodeA.initializeIfAbsent(DataEncryptionPolicy.enabled("A128GCM", "ignored"))).isFalse();
+
+        // Node A invalidated immediately; Node B sees live truth via loadPolicy() and converges via TTL on getPolicy()
+        assertThat(nodeA.getPolicy()).isEqualTo(initial);
+        assertThat(nodeB.loadPolicy()).isEqualTo(initial);
+        assertThat(nodeB.getPolicy()).isEqualTo(DataEncryptionPolicy.DISABLED);
+        nanosNodeB.addAndGet(Duration.ofSeconds(6).toNanos());
+        assertThat(nodeB.getPolicy()).isEqualTo(initial);
+    }
+
+    @Test
     void supportsProgrammaticCustomBasePath() throws Exception {
         MockMvc customMvc = MockMvcBuilders.routerFunctions(
-                this.endpoint.routerFunction("/internal/policy")).build();
+                this.endpoint.routerFunction("/internal/crypto")).build();
 
-        customMvc.perform(get("/internal/policy"))
+        customMvc.perform(get("/internal/crypto/encryption-policy"))
                 .andExpect(status().isOk());
-        customMvc.perform(get("/internal/policy/algorithms"))
+        customMvc.perform(get("/internal/crypto/encryption-algorithms"))
                 .andExpect(status().isOk());
-        customMvc.perform(get("/internal/policy/keys"))
+        customMvc.perform(get("/internal/crypto/encryption-keys"))
                 .andExpect(status().isOk());
-        customMvc.perform(get("/crypto/encryption"))
+        customMvc.perform(get("/crypto/encryption-policy"))
                 .andExpect(status().isNotFound());
     }
 
     @Test
-    void supportsPureInMemoryJwkRepositoryWithoutJwkManageService() throws Exception {
+    void supportsPureInMemoryPolicySourceAndJwkRepositoryWithoutSettingStore() throws Exception {
         JwkRepository inMemoryRepo = InMemoryJwkRepository.builder()
                 .addKey("A256GCM", "mem-active", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.ACTIVE)
                 .addKey("A256GCM", "mem-deprecated", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.DEPRECATED)
                 .build();
-        DataEncryptionManagementEndpoint inMemoryEndpoint = new DataEncryptionManagementEndpoint(
-                new SettingDataEncryptionManageService(
-                        new DefaultSettingService(new InMemorySettingStore()),
-                        inMemoryRepo));
-        MockMvc mvc = MockMvcBuilders.routerFunctions(inMemoryEndpoint.routerFunction("/crypto/encryption")).build();
+        InMemoryDataEncryptionPolicySource inMemoryPolicy = new InMemoryDataEncryptionPolicySource();
+        DataEncryptionManagementEndpoint inMemoryEndpoint =
+                new DataEncryptionManagementEndpoint(inMemoryPolicy, inMemoryRepo);
+        MockMvc mvc = MockMvcBuilders.routerFunctions(inMemoryEndpoint.routerFunction("/crypto")).build();
 
-        MvcResult keysRes = mvc.perform(get("/crypto/encryption/keys"))
+        MvcResult keysRes = mvc.perform(get("/crypto/encryption-keys"))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode keysJson = JSON.readTree(keysRes.getResponse().getContentAsString());
         assertThat(keysJson).hasSize(1);
         assertThat(keysJson.get(0).get("kid").asString()).isEqualTo("mem-active");
 
-        MvcResult putRes = mvc.perform(put("/crypto/encryption")
+        MvcResult putRes = mvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":true,\"kid\":\"mem-active\"}"))
                 .andExpect(status().isOk())
@@ -221,6 +273,16 @@ class DataEncryptionManagementEndpointTest {
         assertThat(policyJson.get("enabled").asBoolean()).isTrue();
         assertThat(policyJson.get("alg").asString()).isEqualTo("A256GCM");
         assertThat(policyJson.get("kid").asString()).isEqualTo("mem-active");
+        assertThat(inMemoryPolicy.getPolicy()).isEqualTo(DataEncryptionPolicy.enabled("A256GCM", "mem-active"));
+
+        // Read-only lambda policy source returns 405 Method Not Allowed on writes
+        MockMvc readOnlyMvc = MockMvcBuilders.routerFunctions(
+                new DataEncryptionManagementEndpoint(() -> DataEncryptionPolicy.DISABLED, inMemoryRepo)
+                        .routerFunction("/crypto")).build();
+        readOnlyMvc.perform(put("/crypto/encryption-policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"kid\":\"mem-active\"}"))
+                .andExpect(status().isMethodNotAllowed());
     }
 
     private static final class InMemoryJwkManageServiceStub implements JwkManageService {

@@ -16,9 +16,9 @@
 package org.eulerframework.security.kms.web.servlet;
 
 import jakarta.servlet.ServletException;
-import org.eulerframework.security.crypto.DefaultKeyMaterialGenerator;
-import org.eulerframework.security.crypto.JweDataCipher;
-import org.eulerframework.security.crypto.KeyMaterialGenerator;
+import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
+import org.eulerframework.security.crypto.keygen.DefaultKeyMaterialGenerator;
+import org.eulerframework.security.crypto.keygen.KeyMaterialGenerator;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
 import org.eulerframework.security.jwk.JwkEntry;
@@ -132,7 +132,7 @@ public class KmsKeyManagementEndpoint {
         }
         String alg = (payload != null && StringUtils.hasText(payload.getAlg()))
                 ? Objects.requireNonNull(payload.getAlg())
-                : JweDataCipher.DEFAULT_ALGORITHM;
+                : JweDataEncryptor.DEFAULT_ALGORITHM;
         String requestedKid = payload != null ? payload.getKid() : null;
         String resolvedKid = StringUtils.hasText(requestedKid)
                 ? Objects.requireNonNull(requestedKid)
