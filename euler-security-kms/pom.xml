@@ -13,7 +13,7 @@
     <artifactId>euler-security-kms</artifactId>
     <name>Euler Security KMS</name>
     <url>https://eulerproject.io/euler-framework</url>
-    <description>Default local KMS implementation (KEK JWE envelope protection, JDBC-backed JwkManageService and key-management REST controller) for Euler Framework.</description>
+    <description>Default local KMS implementation (KEK JWE envelope protection and JDBC-backed JwkManageService) for Euler Framework.</description>
 
     <dependencies>
         <dependency>
@@ -27,32 +27,7 @@
             <artifactId>spring-jdbc</artifactId>
             <optional>true</optional>
         </dependency>
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-web</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-webmvc</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>jakarta.servlet</groupId>
-            <artifactId>jakarta.servlet-api</artifactId>
-            <optional>true</optional>
-        </dependency>
 
-        <dependency>
-            <groupId>tools.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-test</artifactId>
-            <scope>test</scope>
-        </dependency>
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

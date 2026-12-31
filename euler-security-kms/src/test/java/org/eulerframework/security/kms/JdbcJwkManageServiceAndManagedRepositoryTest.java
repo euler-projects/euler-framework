@@ -25,8 +25,7 @@ import com.nimbusds.jose.jwk.JWKMatcher;
 import com.nimbusds.jose.jwk.JWKSelector;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
-import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
-import org.eulerframework.security.crypto.keygen.DefaultKeyMaterialGenerator;
+import org.eulerframework.security.crypto.encrypt.JweTextEncryptor;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.eulerframework.security.jwk.JwkEntry;
@@ -86,7 +85,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.manageService.getFingerprint()).isEqualTo(JwkUtils.EMPTY_FINGERPRINT);
 
         ECKey ecJwk = generateEcKey("ec-1", 1_700_000_000_000L);
-        JwkMetadata created = this.manageService.createJwk(new JwkEntry(ecJwk, JwkStatus.PENDING));
+        JwkMetadata created = this.manageService.saveJwk(new JwkEntry(ecJwk, JwkStatus.PENDING));
         assertThat(created.getKid()).isEqualTo("ec-1");
         assertThat(created.getKty()).isEqualTo("EC");
         assertThat(created.getAlg()).isEqualTo("ES256");
@@ -95,7 +94,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(created.getStatus()).isEqualTo(JwkStatus.PENDING);
 
         // Duplicate kid rejected
-        assertThatThrownBy(() -> this.manageService.createJwk(new JwkEntry(ecJwk, JwkStatus.PENDING)))
+        assertThatThrownBy(() -> this.manageService.saveJwk(new JwkEntry(ecJwk, JwkStatus.PENDING)))
                 .isInstanceOf(KeyAlreadyExistsException.class);
 
         // jwk column holds KEK-wrapped Encrypted JWK; public_jwk holds plaintext public JWK without private fields
@@ -112,7 +111,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
 
         // Public-only key (e.g. external verification key) can hold ACTIVE lifecycle status with NULL jwk column
         ECKey publicOnlyKey = generateEcKey("ec-public-only", 1_700_000_010_000L).toPublicJWK();
-        this.manageService.createJwk(new JwkEntry(publicOnlyKey, JwkStatus.ACTIVE));
+        this.manageService.saveJwk(new JwkEntry(publicOnlyKey, JwkStatus.ACTIVE));
         String publicOnlyJwkCol = this.jdbcTemplate.queryForObject(
                 "SELECT jwk FROM crypto_jwk WHERE kid = ?", String.class, "ec-public-only");
         String publicOnlyPubCol = this.jdbcTemplate.queryForObject(
@@ -180,7 +179,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
 
         // Add another DEPRECATED key with private material: reload must STILL only decrypt the 1 ACTIVE key!
         ECKey deprecatedKey = generateEcKey("ec-deprecated", 1_700_000_020_000L);
-        this.manageService.createJwk(new JwkEntry(deprecatedKey, JwkStatus.DEPRECATED));
+        this.manageService.saveJwk(new JwkEntry(deprecatedKey, JwkStatus.DEPRECATED));
         this.jwkProtector.resetUnwrapCount();
         source.reload();
         assertThat(this.jwkProtector.unwrapCount()).isEqualTo(1);
@@ -245,8 +244,8 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(repo.getPublicJwk("dek-seed")).isNull();
         assertThat(repo.loadPublicJwks()).isEmpty();
 
-        byte[] dek128Material = new DefaultKeyMaterialGenerator().generateKeyMaterial("A128GCM");
-        JwkMetadata generated = this.manageService.createJwk(new JwkEntry("A128GCM", "dek-128", dek128Material));
+        byte[] dek128Material = KeyGenerators.secureRandom(16).generateKey();
+        JwkMetadata generated = this.manageService.saveJwk(new JwkEntry("A128GCM", "dek-128", dek128Material));
         assertThat(generated.getKty()).isEqualTo("oct");
         assertThat(generated.getAlg()).isEqualTo("A128GCM");
         assertThat(generated.getUse()).isEqualTo("enc");
@@ -255,7 +254,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThat(this.manageService.listJwks("A128GCM")).extracting(JwkMetadata::getKid).containsExactly("dek-128");
         assertThat(this.manageService.listJwks()).hasSize(2);
 
-        JweDataEncryptor encryptor = new JweDataEncryptor(repo, "dek-seed");
+        JweTextEncryptor encryptor = new JweTextEncryptor(repo, "dek-seed");
         String ciphertext = encryptor.encrypt("hello-world");
         assertThat(encryptor.decrypt(ciphertext)).isEqualTo("hello-world");
 
@@ -312,8 +311,8 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
                 this.jdbcTemplate, new JweJwkProtector("m1", masterV1), "oauth2_jwk");
         ECKey jwk = generateEcKey("oauth2-ec-1", 1_700_000_000_000L);
         ECKey publicOnly = generateEcKey("oauth2-pub-1", 1_700_000_001_000L).toPublicJWK();
-        v1Service.createJwk(new JwkEntry(jwk, JwkStatus.ACTIVE));
-        v1Service.createJwk(new JwkEntry(publicOnly, JwkStatus.DEPRECATED));
+        v1Service.saveJwk(new JwkEntry(jwk, JwkStatus.ACTIVE));
+        v1Service.saveJwk(new JwkEntry(publicOnly, JwkStatus.DEPRECATED));
         String fpBefore = v1Service.getFingerprint();
 
         JwkRepository dualMasters = InMemoryJwkRepository.builder()
@@ -348,6 +347,68 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         assertThatThrownBy(() -> v2OnlyService.loadPublicJwkByKid("transplanted-kid"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("public_jwk metadata mismatch");
+    }
+
+    @Test
+    void generateJwkRequiresAlgAndPersistsSymmetricAndAsymmetricKeys() throws Exception {
+        // Missing spec or blank alg is rejected
+        assertThatThrownBy(() -> this.manageService.generateJwk(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> this.manageService.generateJwk(new DefaultJwkMetadata()))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // Symmetric with auto-generated kid and default ACTIVE status
+        JwkMetadata autoSym = this.manageService.generateJwk(
+                new DefaultJwkMetadata("A256GCM", null, null));
+        assertThat(autoSym.getKid()).isNotBlank();
+        assertThat(autoSym.getKty()).isEqualTo("oct");
+        assertThat(autoSym.getAlg()).isEqualTo("A256GCM");
+        assertThat(autoSym.getUse()).isEqualTo("enc");
+        assertThat(autoSym.getHasPrivate()).isTrue();
+        assertThat(autoSym.getStatus()).isEqualTo(JwkStatus.ACTIVE);
+        assertThat(autoSym.getFingerprint()).isNotBlank();
+
+        // Explicit symmetric spec
+        JwkMetadata explicitSym = this.manageService.generateJwk(
+                new DefaultJwkMetadata("A128GCM", "sym-gen-1", JwkStatus.ACTIVE));
+        assertThat(explicitSym.getKid()).isEqualTo("sym-gen-1");
+        assertThat(explicitSym.getKty()).isEqualTo("oct");
+        assertThat(explicitSym.getAlg()).isEqualTo("A128GCM");
+        assertThat(this.jdbcTemplate.queryForObject(
+                "SELECT public_jwk FROM crypto_jwk WHERE kid = ?", String.class, "sym-gen-1")).isNull();
+
+        // Duplicate kid rejected with KeyAlreadyExistsException
+        assertThatThrownBy(() -> this.manageService.generateJwk(
+                new DefaultJwkMetadata("A128GCM", "sym-gen-1", JwkStatus.ACTIVE)))
+                .isInstanceOf(KeyAlreadyExistsException.class);
+
+        // Asymmetric ES256 and RS256 split encrypted jwk and plaintext public_jwk
+        JwkMetadata ecGenerated = this.manageService.generateJwk(
+                new DefaultJwkMetadata("ES256", "ec-gen-1", JwkStatus.PENDING));
+        assertThat(ecGenerated.getKid()).isEqualTo("ec-gen-1");
+        assertThat(ecGenerated.getKty()).isEqualTo("EC");
+        assertThat(ecGenerated.getAlg()).isEqualTo("ES256");
+        assertThat(ecGenerated.getUse()).isEqualTo("sig");
+        assertThat(ecGenerated.getHasPrivate()).isTrue();
+        assertThat(ecGenerated.getStatus()).isEqualTo(JwkStatus.PENDING);
+        String storedEcPublic = this.jdbcTemplate.queryForObject(
+                "SELECT public_jwk FROM crypto_jwk WHERE kid = ?", String.class, "ec-gen-1");
+        assertThat(storedEcPublic).isNotBlank();
+        assertThat(JWK.parse(storedEcPublic).isPrivate()).isFalse();
+
+        JwkMetadata rsaGenerated = this.manageService.generateJwk(
+                new DefaultJwkMetadata("RS256", "rsa-gen-1", JwkStatus.PENDING));
+        assertThat(rsaGenerated.getKty()).isEqualTo("RSA");
+        assertThat(rsaGenerated.getAlg()).isEqualTo("RS256");
+        assertThat(rsaGenerated.getUse()).isEqualTo("sig");
+
+        // Disallowed initial status and unsupported algorithm rejected
+        assertThatThrownBy(() -> this.manageService.generateJwk(
+                new DefaultJwkMetadata("A256GCM", "bad-retired", JwkStatus.RETIRED)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> this.manageService.generateJwk(
+                new DefaultJwkMetadata("UNKNOWN_ALG", "bad-alg", JwkStatus.ACTIVE)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static ECKey generateEcKey(String kid, long issueTimeMillis) throws Exception {

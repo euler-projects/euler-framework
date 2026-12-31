@@ -17,7 +17,7 @@ package org.eulerframework.security.crypto.policy;
 
 /**
  * Runtime lookup and optional persistence SPI for the active
- * {@link DataEncryptionPolicy} consumed by {@code DelegatingDataEncryptor} and
+ * {@link DataEncryptionPolicy} consumed by {@code DelegatingTextEncryptor} and
  * managed by {@code DataEncryptionManagementEndpoint}.
  *
  * <p>Built-in implementations:

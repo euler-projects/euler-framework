@@ -24,6 +24,7 @@ import org.eulerframework.security.crypto.policy.DataEncryptionPolicy;
 import org.eulerframework.security.crypto.policy.DataEncryptionPolicySource;
 import org.eulerframework.security.jwk.JwkRepository;
 import org.jspecify.annotations.Nullable;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 import org.springframework.util.Assert;
 
 import java.text.ParseException;
@@ -33,19 +34,19 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Policy-driven dispatching {@link DataEncryptor} modelled after Spring
+ * Policy-driven dispatching {@link TextEncryptor} modelled after Spring
  * Security's {@code DelegatingPasswordEncoder}.
  *
  * <h2>Encryption</h2>
  * Queries {@link DataEncryptionPolicySource#getPolicy()} on each call:
  * <ul>
  *   <li>When {@link DataEncryptionPolicy#enabled() enabled} is {@code false},
- *       delegates to {@link PlainDataEncryptor} ({@code "NONE"}), producing
+ *       delegates to {@link PlainJoseTextEncryptor} ({@code "NONE"}), producing
  *       standard RFC 7515 Unsecured JOSE {@code PlainObject} strings.</li>
  *   <li>When {@code enabled} is {@code true}, dispatches to the registered
- *       {@link KeyedDataEncryptor} for {@link DataEncryptionPolicy#alg() alg}
+ *       {@link KeyedTextEncryptor} for {@link DataEncryptionPolicy#alg() alg}
  *       and encrypts using {@link DataEncryptionPolicy#kid() kid} (producing
- *       standard RFC 7516 JWE Compact strings via {@link JweDataEncryptor}).</li>
+ *       standard RFC 7516 JWE Compact strings via {@link JweTextEncryptor}).</li>
  * </ul>
  *
  * <h2>Decryption</h2>
@@ -58,59 +59,59 @@ import java.util.Objects;
  *       "enc": "<ENC>"}) dispatch by {@code <ENC>} (e.g. {@code "A256GCM"});
  *       key-wrapped JWE headers dispatch by {@code alg} (falling back to
  *       {@code enc}). Cryptographic authentication (GCM tag + Protected Header
- *       AAD) is enforced by the target {@link DataEncryptor}.</li>
+ *       AAD) is enforced by the target {@link TextEncryptor}.</li>
  *   <li><b>Legacy colon-separated ({@code ':'}) v1 envelope format</b>:
  *       transparently falls back to {@link LegacyEnvelopeDecryptor} so existing
  *       {@code AES-256-GCM} and {@code noop} rows persisted prior to the JOSE
  *       migration continue to decrypt seamlessly using the same key material.</li>
  * </ol>
  */
-public final class DelegatingDataEncryptor implements DataEncryptor {
+public final class DelegatingTextEncryptor implements TextEncryptor {
 
-    private final Map<String, DataEncryptor> encryptorsByAlg;
+    private final Map<String, TextEncryptor> encryptorsByAlg;
     private final DataEncryptionPolicySource policySource;
     private final LegacyEnvelopeDecryptor legacyDecryptor;
 
     /**
-     * Construct a {@code DelegatingDataEncryptor} backed by a static
+     * Construct a {@code DelegatingTextEncryptor} backed by a static
      * {@link DataEncryptionPolicy}.
      */
-    public DelegatingDataEncryptor(DataEncryptionPolicy staticPolicy, Map<String, DataEncryptor> encryptors) {
+    public DelegatingTextEncryptor(DataEncryptionPolicy staticPolicy, Map<String, TextEncryptor> encryptors) {
         this(staticPolicy, encryptors, null);
     }
 
     /**
-     * Construct a {@code DelegatingDataEncryptor} backed by a static
+     * Construct a {@code DelegatingTextEncryptor} backed by a static
      * {@link DataEncryptionPolicy} and an optional legacy v1
      * {@link JwkRepository}.
      */
-    public DelegatingDataEncryptor(DataEncryptionPolicy staticPolicy,
-                                   Map<String, DataEncryptor> encryptors,
+    public DelegatingTextEncryptor(DataEncryptionPolicy staticPolicy,
+                                   Map<String, TextEncryptor> encryptors,
                                    @Nullable JwkRepository legacyJwkRepository) {
         this(validateStaticPolicy(staticPolicy, encryptors), encryptors, legacyJwkRepository);
     }
 
     /**
-     * Construct a {@code DelegatingDataEncryptor} backed by a dynamic
+     * Construct a {@code DelegatingTextEncryptor} backed by a dynamic
      * {@link DataEncryptionPolicySource}.
      */
-    public DelegatingDataEncryptor(DataEncryptionPolicySource policySource, Map<String, DataEncryptor> encryptors) {
+    public DelegatingTextEncryptor(DataEncryptionPolicySource policySource, Map<String, TextEncryptor> encryptors) {
         this(policySource, encryptors, null);
     }
 
     /**
-     * Construct a {@code DelegatingDataEncryptor} backed by a dynamic
+     * Construct a {@code DelegatingTextEncryptor} backed by a dynamic
      * {@link DataEncryptionPolicySource} and an optional legacy v1
      * {@link JwkRepository}.
      */
-    public DelegatingDataEncryptor(DataEncryptionPolicySource policySource,
-                                   Map<String, DataEncryptor> encryptors,
+    public DelegatingTextEncryptor(DataEncryptionPolicySource policySource,
+                                   Map<String, TextEncryptor> encryptors,
                                    @Nullable JwkRepository legacyJwkRepository) {
         this.policySource = Objects.requireNonNull(policySource, "policySource must not be null");
         Assert.notNull(encryptors, "encryptors must not be null");
         Assert.notEmpty(encryptors, "encryptors must not be empty");
-        Map<String, DataEncryptor> normalized = new LinkedHashMap<>();
-        for (Map.Entry<String, DataEncryptor> e : encryptors.entrySet()) {
+        Map<String, TextEncryptor> normalized = new LinkedHashMap<>();
+        for (Map.Entry<String, TextEncryptor> e : encryptors.entrySet()) {
             Assert.hasText(e.getKey(), "encryptor algorithm id must not be blank");
             Objects.requireNonNull(e.getValue(), "encryptor must not be null");
             String key = normalize(e.getKey());
@@ -129,10 +130,10 @@ public final class DelegatingDataEncryptor implements DataEncryptor {
         DataEncryptionPolicy policy = Objects.requireNonNull(
                 this.policySource.getPolicy(), "policySource returned null DataEncryptionPolicy");
         if (!policy.enabled()) {
-            DataEncryptor plain = this.encryptorsByAlg.get(normalize(PlainDataEncryptor.ALGORITHM));
+            TextEncryptor plain = this.encryptorsByAlg.get(normalize(PlainJoseTextEncryptor.ALGORITHM));
             if (plain == null) {
                 throw new IllegalStateException("Data encryption is disabled, but no '"
-                        + PlainDataEncryptor.ALGORITHM + "' DataEncryptor is registered; known algorithms: "
+                        + PlainJoseTextEncryptor.ALGORITHM + "' TextEncryptor is registered; known algorithms: "
                         + this.encryptorsByAlg.keySet());
             }
             return plain.encrypt(plaintext);
@@ -140,16 +141,16 @@ public final class DelegatingDataEncryptor implements DataEncryptor {
 
         String alg = Objects.requireNonNull(policy.alg());
         String kid = Objects.requireNonNull(policy.kid());
-        DataEncryptor delegate = this.encryptorsByAlg.get(normalize(alg));
+        TextEncryptor delegate = this.encryptorsByAlg.get(normalize(alg));
         if (delegate == null) {
-            throw new IllegalStateException("No DataEncryptor registered for algorithm '"
+            throw new IllegalStateException("No TextEncryptor registered for algorithm '"
                     + alg + "'; known algorithms: " + this.encryptorsByAlg.keySet());
         }
-        if (delegate instanceof KeyedDataEncryptor keyedDelegate) {
+        if (delegate instanceof KeyedTextEncryptor keyedDelegate) {
             return keyedDelegate.encrypt(plaintext, kid);
         }
-        throw new IllegalStateException("DataEncryptor registered for algorithm '" + alg
-                + "' does not implement KeyedDataEncryptor and cannot encrypt with kid '" + kid + "'");
+        throw new IllegalStateException("TextEncryptor registered for algorithm '" + alg
+                + "' does not implement KeyedTextEncryptor and cannot encrypt with kid '" + kid + "'");
     }
 
     @Override
@@ -160,9 +161,9 @@ public final class DelegatingDataEncryptor implements DataEncryptor {
 
         if (dotIdx > 0 && (colonIdx < 0 || dotIdx < colonIdx)) {
             String targetAlg = resolveJoseDelegateKey(ciphertext.substring(0, dotIdx));
-            DataEncryptor delegate = this.encryptorsByAlg.get(normalize(targetAlg));
+            TextEncryptor delegate = this.encryptorsByAlg.get(normalize(targetAlg));
             if (delegate == null) {
-                throw new IllegalStateException("No DataEncryptor registered for JOSE algorithm '"
+                throw new IllegalStateException("No TextEncryptor registered for JOSE algorithm '"
                         + targetAlg + "'; known algorithms: " + this.encryptorsByAlg.keySet());
             }
             return delegate.decrypt(ciphertext);
@@ -213,12 +214,12 @@ public final class DelegatingDataEncryptor implements DataEncryptor {
     }
 
     private static DataEncryptionPolicySource validateStaticPolicy(
-            DataEncryptionPolicy staticPolicy, Map<String, DataEncryptor> encryptors) {
+            DataEncryptionPolicy staticPolicy, Map<String, TextEncryptor> encryptors) {
         Objects.requireNonNull(staticPolicy, "staticPolicy must not be null");
         Assert.notNull(encryptors, "encryptors must not be null");
         String targetKey = staticPolicy.enabled()
                 ? normalize(Objects.requireNonNull(staticPolicy.alg()))
-                : normalize(PlainDataEncryptor.ALGORITHM);
+                : normalize(PlainJoseTextEncryptor.ALGORITHM);
         boolean found = encryptors.keySet().stream()
                 .anyMatch(k -> normalize(k).equals(targetKey));
         if (!found) {
@@ -226,14 +227,14 @@ public final class DelegatingDataEncryptor implements DataEncryptor {
                     + "' required by staticPolicy is not registered; known algorithms: " + encryptors.keySet());
         }
         if (staticPolicy.enabled()) {
-            DataEncryptor target = encryptors.entrySet().stream()
+            TextEncryptor target = encryptors.entrySet().stream()
                     .filter(e -> e.getKey() != null && normalize(e.getKey()).equals(targetKey))
                     .map(Map.Entry::getValue)
                     .findFirst()
                     .orElse(null);
-            if (!(target instanceof KeyedDataEncryptor)) {
-                throw new IllegalStateException("DataEncryptor registered for algorithm '" + targetKey
-                        + "' does not implement KeyedDataEncryptor");
+            if (!(target instanceof KeyedTextEncryptor)) {
+                throw new IllegalStateException("TextEncryptor registered for algorithm '" + targetKey
+                        + "' does not implement KeyedTextEncryptor");
             }
         }
         return () -> staticPolicy;

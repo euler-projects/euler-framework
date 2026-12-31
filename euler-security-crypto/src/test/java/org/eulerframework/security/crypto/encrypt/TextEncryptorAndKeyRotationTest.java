@@ -44,28 +44,26 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class DataEncryptorAndKeyRotationTest {
+class TextEncryptorAndKeyRotationTest {
 
     @Test
-    void jweDataEncryptorDecouplesKeyRepositoryFromConsumerEncryptionKidAndProtectsAad() throws Exception {
+    void jweTextEncryptorDecouplesKeyRepositoryFromConsumerEncryptionKidAndProtectsAad() throws Exception {
         byte[] keyV1 = KeyGenerators.secureRandom(32).generateKey();
         byte[] keyV2 = KeyGenerators.secureRandom(32).generateKey();
         byte[] webhookKey = KeyGenerators.secureRandom(32).generateKey();
 
         // Single shared JwkRepository holds multiple ACTIVE A256GCM keys with zero primary coupling
         JwkRepository sharedRepo = InMemoryJwkRepository.builder()
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k1", keyV1)
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k2", keyV2)
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "webhook-01", webhookKey)
+                .addKey(EncryptionMethod.A256GCM.getName(), "k1", keyV1)
+                .addKey(EncryptionMethod.A256GCM.getName(), "k2", keyV2)
+                .addKey(EncryptionMethod.A256GCM.getName(), "webhook-01", webhookKey)
                 .build();
 
         AtomicReference<String> dbKid = new AtomicReference<>("k1");
-        DataEncryptor dbEncryptor = new JweDataEncryptor(EncryptionMethod.A256GCM, sharedRepo, dbKid::get);
-        DataEncryptor webhookEncryptor = new JweDataEncryptor(sharedRepo, "webhook-01");
+        TextEncryptor dbEncryptor = new JweTextEncryptor(EncryptionMethod.A256GCM, sharedRepo, dbKid::get);
+        TextEncryptor webhookEncryptor = new JweTextEncryptor(sharedRepo, "webhook-01");
 
-        // Usable directly as Spring Security's TextEncryptor
-        TextEncryptor asSpringTextEncryptor = dbEncryptor;
-        String ctFromV1 = asSpringTextEncryptor.encrypt("sensitive-email@example.com");
+        String ctFromV1 = dbEncryptor.encrypt("sensitive-email@example.com");
         String webhookCt = webhookEncryptor.encrypt("whsec_live_secret");
         assertThat(ctFromV1).isNotEqualTo("sensitive-email@example.com");
         assertThat(JWEObject.parse(webhookCt).getHeader().getKeyID()).isEqualTo("webhook-01");
@@ -109,8 +107,8 @@ class DataEncryptorAndKeyRotationTest {
     }
 
     @Test
-    void plainDataEncryptorProducesStandardRfc7515PlainObject() throws Exception {
-        PlainDataEncryptor plain = new PlainDataEncryptor();
+    void plainJoseTextEncryptorProducesStandardRfc7515PlainObject() throws Exception {
+        PlainJoseTextEncryptor plain = new PlainJoseTextEncryptor();
         String serialized = plain.encrypt("unencrypted-dev-value");
 
         JOSEObject jose = JOSEObject.parse(serialized);
@@ -125,7 +123,7 @@ class DataEncryptorAndKeyRotationTest {
     }
 
     @Test
-    void delegatingDataEncryptorSwitchesPolicyDynamicallyAndDecryptsJoseAndLegacyV1Envelopes() throws Exception {
+    void delegatingTextEncryptorSwitchesPolicyDynamicallyAndDecryptsJoseAndLegacyV1Envelopes() throws Exception {
         byte[] sharedAes256Key = KeyGenerators.secureRandom(32).generateKey();
         byte[] secondAes256Key = KeyGenerators.secureRandom(32).generateKey();
         byte[] aes128Key = KeyGenerators.secureRandom(16).generateKey();
@@ -138,18 +136,18 @@ class DataEncryptorAndKeyRotationTest {
                 .addKey("A256CBC-HS512", "cbc512-01", cbcHs512Key)
                 .build();
 
-        PlainDataEncryptor plain = new PlainDataEncryptor();
-        JweDataEncryptor a256gcm = new JweDataEncryptor(EncryptionMethod.A256GCM, keys);
-        JweDataEncryptor a128gcm = new JweDataEncryptor(EncryptionMethod.A128GCM, keys);
-        JweDataEncryptor a256cbcHs512 = new JweDataEncryptor(EncryptionMethod.A256CBC_HS512, keys);
+        PlainJoseTextEncryptor plain = new PlainJoseTextEncryptor();
+        JweTextEncryptor a256gcm = new JweTextEncryptor(EncryptionMethod.A256GCM, keys);
+        JweTextEncryptor a128gcm = new JweTextEncryptor(EncryptionMethod.A128GCM, keys);
+        JweTextEncryptor a256cbcHs512 = new JweTextEncryptor(EncryptionMethod.A256CBC_HS512, keys);
 
         AtomicReference<DataEncryptionPolicy> policyRef = new AtomicReference<>(
                 DataEncryptionPolicy.enabled("A256GCM", "euler-00"));
 
-        DelegatingDataEncryptor delegating = new DelegatingDataEncryptor(
+        DelegatingTextEncryptor delegating = new DelegatingTextEncryptor(
                 policyRef::get,
                 Map.of(
-                        PlainDataEncryptor.ALGORITHM, plain,
+                        PlainJoseTextEncryptor.ALGORITHM, plain,
                         "A256GCM", a256gcm,
                         "A128GCM", a128gcm,
                         "A256CBC-HS512", a256cbcHs512
@@ -201,14 +199,14 @@ class DataEncryptorAndKeyRotationTest {
     void deprecatedKeyCanDecryptHistoricalCiphertextButCannotEncryptNewData() {
         byte[] keyBytes = KeyGenerators.secureRandom(32).generateKey();
         JwkRepository activeRepo = InMemoryJwkRepository.builder()
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.ACTIVE)
+                .addKey(EncryptionMethod.A256GCM.getName(), "k-rot", keyBytes, JwkStatus.ACTIVE)
                 .build();
-        String historicalCt = new JweDataEncryptor(activeRepo, "k-rot").encrypt("legacy-secret");
+        String historicalCt = new JweTextEncryptor(activeRepo, "k-rot").encrypt("legacy-secret");
 
         JwkRepository deprecatedRepo = InMemoryJwkRepository.builder()
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.DEPRECATED)
+                .addKey(EncryptionMethod.A256GCM.getName(), "k-rot", keyBytes, JwkStatus.DEPRECATED)
                 .build();
-        JweDataEncryptor deprecatedEncryptor = new JweDataEncryptor(deprecatedRepo, "k-rot");
+        JweTextEncryptor deprecatedEncryptor = new JweTextEncryptor(deprecatedRepo, "k-rot");
 
         assertThat(deprecatedEncryptor.decrypt(historicalCt)).isEqualTo("legacy-secret");
         assertThatThrownBy(() -> deprecatedEncryptor.encrypt("new-secret"))
@@ -216,9 +214,9 @@ class DataEncryptorAndKeyRotationTest {
                 .hasMessageContaining("DEPRECATED");
 
         JwkRepository retiredRepo = InMemoryJwkRepository.builder()
-                .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k-rot", keyBytes, JwkStatus.RETIRED)
+                .addKey(EncryptionMethod.A256GCM.getName(), "k-rot", keyBytes, JwkStatus.RETIRED)
                 .build();
-        assertThatThrownBy(() -> new JweDataEncryptor(retiredRepo, "k-rot").decrypt(historicalCt))
+        assertThatThrownBy(() -> new JweTextEncryptor(retiredRepo, "k-rot").decrypt(historicalCt))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RETIRED");
     }

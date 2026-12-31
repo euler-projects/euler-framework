@@ -38,7 +38,7 @@ import java.util.List;
  *   <li>{@link JwkEntry} is the internal runtime snapshot holding the full
  *       Nimbus {@code JWK} (including private/secret material), consumed
  *       exclusively by bootstrap seeding / server-side key import
- *       ({@link #createJwk(JwkEntry)}, {@link #updateJwk(JwkEntry)}) and the
+ *       ({@link #saveJwk(JwkEntry)}, {@link #updateJwk(JwkEntry)}) and the
  *       {@link ManagedJwkRepository} runtime bridge
  *       ({@link #loadJwkEntryByKid(String)},
  *       {@link #listJwkEntriesByStatus(JwkStatus)},
@@ -48,14 +48,36 @@ import java.util.List;
 public interface JwkManageService {
 
     /**
-     * Persists a fully-assembled internal {@link JwkEntry} (for example during
-     * bootstrap seeding or server-side asymmetric JWK generation).
+     * Generates a brand-new JWK according to the non-secret specification in
+     * {@code spec} (required {@code alg}, optional {@code kid}, optional
+     * initial {@code status}), persists it, and returns its non-secret
+     * {@link JwkMetadata} descriptor.
+     *
+     * <p>Key material generation is owned by the {@code JwkManageService}
+     * implementation itself (for example locally via a {@code JwkKeyGenerator}
+     * or natively inside a remote KMS / HSM), keeping callers and web endpoints
+     * decoupled from key generation details.
+     *
+     * @param spec non-secret generation parameters (must not be {@code null})
+     * @return the persisted non-secret {@link JwkMetadata} descriptor
+     * @throws KeyAlreadyExistsException     if the requested {@code kid} already exists
+     * @throws IllegalArgumentException      if {@code spec} is missing required fields (such as {@code alg}) or contains invalid/unsupported parameters
+     * @throws UnsupportedOperationException if this service does not support online key generation
+     */
+    default JwkMetadata generateJwk(JwkMetadata spec) {
+        throw new UnsupportedOperationException(
+                "Online JWK generation is not supported by " + getClass().getName());
+    }
+
+    /**
+     * Persists a pre-assembled internal {@link JwkEntry} (for example during
+     * bootstrap seeding or importing externally constructed key material).
      *
      * @param entry internal {@link JwkEntry} carrying full JWK material
      * @return the persisted non-secret {@link JwkMetadata} descriptor
      * @throws KeyAlreadyExistsException if {@code entry.kid()} already exists
      */
-    JwkMetadata createJwk(JwkEntry entry);
+    JwkMetadata saveJwk(JwkEntry entry);
 
     /**
      * Loads a JWK's non-secret metadata descriptor by its globally unique

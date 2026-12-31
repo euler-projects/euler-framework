@@ -37,7 +37,7 @@ import java.util.Optional;
 /**
  * {@link JwkRepository} adapter that bridges a lifecycle-aware
  * {@link JwkManageService} onto the runtime lookup contract consumed by
- * cryptographic components ({@code JweDataEncryptor}, {@code RepositoryJwkSource}).
+ * cryptographic components ({@code JweTextEncryptor}, {@code RepositoryJwkSource}).
  *
  * <h2>Caching behavior</h2>
  * <ul>
@@ -222,7 +222,7 @@ public class ManagedJwkRepository implements JwkRepository {
             if (seedMode == SeedMode.UPSERT) {
                 if (existing == null) {
                     try {
-                        this.manageService.createJwk(seed);
+                        this.manageService.saveJwk(seed);
                     }
                     catch (KeyAlreadyExistsException ex) {
                         this.manageService.updateJwk(seed);
@@ -246,7 +246,7 @@ public class ManagedJwkRepository implements JwkRepository {
             }
 
             try {
-                JwkMetadata created = this.manageService.createJwk(seed);
+                JwkMetadata created = this.manageService.saveJwk(seed);
                 log.info("Seeded JWK into ManagedJwkRepository: kty={}, alg={}, kid={}, status={}",
                         created.getKty(), created.getAlg(), created.getKid(), created.getStatus());
             }

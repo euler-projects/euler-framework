@@ -17,7 +17,7 @@ package org.eulerframework.security.crypto.web.servlet;
 
 import com.nimbusds.jose.EncryptionMethod;
 import jakarta.servlet.ServletException;
-import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
+import org.eulerframework.security.crypto.encrypt.JweTextEncryptor;
 import org.eulerframework.security.crypto.policy.DataEncryptionPolicy;
 import org.eulerframework.security.crypto.policy.DataEncryptionPolicySource;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
@@ -351,7 +351,7 @@ public class DataEncryptionManagementEndpoint {
     }
 
     private static List<String> defaultSupportedAlgorithms() {
-        return JweDataEncryptor.SUPPORTED_ENCRYPTION_METHODS.stream()
+        return JweTextEncryptor.SUPPORTED_ENCRYPTION_METHODS.stream()
                 .map(EncryptionMethod::getName)
                 .toList();
     }

@@ -15,10 +15,11 @@
  */
 package org.eulerframework.data.convert.encrypt;
 
-import org.eulerframework.security.crypto.encrypt.DataEncryptor;
-import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
+import com.nimbusds.jose.EncryptionMethod;
+import org.eulerframework.security.crypto.encrypt.JweTextEncryptor;
 import org.eulerframework.security.jwk.InMemoryJwkRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 import org.springframework.security.crypto.keygen.KeyGenerators;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,8 +28,8 @@ class AbstractEncryptedAttributeConverterTest {
 
     private static final class StringEncryptedConverter extends AbstractEncryptedAttributeConverter<String> {
 
-        StringEncryptedConverter(DataEncryptor dataEncryptor) {
-            super(dataEncryptor);
+        StringEncryptedConverter(TextEncryptor textEncryptor) {
+            super(textEncryptor);
         }
 
         @Override
@@ -43,10 +44,10 @@ class AbstractEncryptedAttributeConverterTest {
     }
 
     @Test
-    void handlesNullOutsideDataEncryptorAndRoundTripsNonNullValues() {
-        DataEncryptor encryptor = new JweDataEncryptor(
+    void handlesNullOutsideTextEncryptorAndRoundTripsNonNullValues() {
+        TextEncryptor encryptor = new JweTextEncryptor(
                 InMemoryJwkRepository.builder()
-                        .addKey(JweDataEncryptor.DEFAULT_ALGORITHM, "k1", KeyGenerators.secureRandom(32).generateKey())
+                        .addKey(EncryptionMethod.A256GCM.getName(), "k1", KeyGenerators.secureRandom(32).generateKey())
                         .build(),
                 "k1");
         StringEncryptedConverter converter = new StringEncryptedConverter(encryptor);

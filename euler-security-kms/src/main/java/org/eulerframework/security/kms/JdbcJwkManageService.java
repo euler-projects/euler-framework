@@ -17,6 +17,8 @@ package org.eulerframework.security.kms;
 
 import com.nimbusds.jose.Algorithm;
 import com.nimbusds.jose.jwk.JWK;
+import org.eulerframework.security.crypto.keygen.JwkKeyGenerator;
+import org.eulerframework.security.crypto.keygen.JwkKeyGenerators;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkManageService;
@@ -37,9 +39,13 @@ import org.springframework.util.StringUtils;
 import java.sql.Timestamp;
 import java.text.ParseException;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -166,6 +172,7 @@ public class JdbcJwkManageService implements JwkManageService {
 
     private final JdbcOperations jdbcOperations;
     private final JwkProtector jwkProtector;
+    private final Map<String, JwkKeyGenerator> jwkKeyGenerators;
 
     private final String selectAllMetadataSql;
     private final String selectMetadataByAlgSql;
@@ -186,14 +193,22 @@ public class JdbcJwkManageService implements JwkManageService {
     private final String deleteByKidSql;
 
     public JdbcJwkManageService(JdbcOperations jdbcOperations, JwkProtector jwkProtector) {
-        this(jdbcOperations, jwkProtector, DEFAULT_TABLE_NAME);
+        this(jdbcOperations, jwkProtector, DEFAULT_TABLE_NAME, JwkKeyGenerators.defaults());
     }
 
     public JdbcJwkManageService(JdbcOperations jdbcOperations,
                                 JwkProtector jwkProtector,
                                 String tableName) {
+        this(jdbcOperations, jwkProtector, tableName, JwkKeyGenerators.defaults());
+    }
+
+    public JdbcJwkManageService(JdbcOperations jdbcOperations,
+                                JwkProtector jwkProtector,
+                                String tableName,
+                                Collection<? extends JwkKeyGenerator> jwkKeyGenerators) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations must not be null");
         this.jwkProtector = Objects.requireNonNull(jwkProtector, "jwkProtector must not be null");
+        this.jwkKeyGenerators = indexGenerators(jwkKeyGenerators);
         Assert.hasText(tableName, "tableName must not be blank");
         if (!SAFE_TABLE_NAME.matcher(tableName).matches()) {
             throw new IllegalArgumentException("Invalid SQL table identifier: " + tableName);
@@ -268,7 +283,30 @@ public class JdbcJwkManageService implements JwkManageService {
     }
 
     @Override
-    public JwkMetadata createJwk(JwkEntry entry) {
+    public JwkMetadata generateJwk(JwkMetadata spec) {
+        Assert.notNull(spec, "spec must not be null");
+        Assert.hasText(spec.getAlg(), "alg must not be blank");
+        JwkStatus status = spec.getStatus() != null ? spec.getStatus() : JwkStatus.ACTIVE;
+        if (status != JwkStatus.ACTIVE && status != JwkStatus.PENDING) {
+            throw new IllegalArgumentException(
+                    "Newly generated keys must have ACTIVE or PENDING status, got: " + status);
+        }
+        String canonicalAlg = validateAndNormalizeAlg(Objects.requireNonNull(spec.getAlg()).trim());
+        JwkKeyGenerator generator = this.jwkKeyGenerators.get(canonicalAlg);
+        if (generator == null) {
+            throw new IllegalArgumentException("Unsupported JWK generation algorithm '"
+                    + spec.getAlg() + "'; supported algorithms: " + this.jwkKeyGenerators.keySet());
+        }
+        String requestedKid = spec.getKid();
+        String kid = StringUtils.hasText(requestedKid)
+                ? validateKid(requestedKid)
+                : UUID.randomUUID().toString();
+        JWK generated = generator.generateKey(kid);
+        return saveJwk(new JwkEntry(generated, status));
+    }
+
+    @Override
+    public JwkMetadata saveJwk(JwkEntry entry) {
         Objects.requireNonNull(entry, "entry must not be null");
         String kid = validateKid(entry.kid());
         String canonicalAlg = validateAndNormalizeAlg(entry.alg());
@@ -296,12 +334,12 @@ public class JdbcJwkManageService implements JwkManageService {
             throw new KeyAlreadyExistsException(kid);
         }
 
-        DefaultJwkMetadata created = new DefaultJwkMetadata(
+        DefaultJwkMetadata saved = new DefaultJwkMetadata(
                 kid, entry.kty(), canonicalAlg, entry.keyUse(), entry.iat(), entry.hasPrivateKey(),
                 entry.status(), JwkUtils.encodeFingerprint(fingerprint));
-        log.info("Created JWK: kty={}, alg={}, kid={}, status={}",
-                created.getKty(), created.getAlg(), created.getKid(), created.getStatus());
-        return created;
+        log.info("Saved JWK: kty={}, alg={}, kid={}, status={}",
+                saved.getKty(), saved.getAlg(), saved.getKid(), saved.getStatus());
+        return saved;
     }
 
     @Override
@@ -562,6 +600,20 @@ public class JdbcJwkManageService implements JwkManageService {
                     + jwk.getKeyID() + ")");
         }
         return publicHalf.toJSONString();
+    }
+
+    private static Map<String, JwkKeyGenerator> indexGenerators(
+            Collection<? extends JwkKeyGenerator> jwkKeyGenerators) {
+        Objects.requireNonNull(jwkKeyGenerators, "jwkKeyGenerators must not be null");
+        Map<String, JwkKeyGenerator> indexed = new LinkedHashMap<>();
+        for (JwkKeyGenerator generator : jwkKeyGenerators) {
+            Objects.requireNonNull(generator, "jwkKeyGenerator element must not be null");
+            String canonicalAlg = validateAndNormalizeAlg(generator.getAlgorithm());
+            if (indexed.put(canonicalAlg, generator) != null) {
+                throw new IllegalArgumentException("Duplicate JwkKeyGenerator for algorithm '" + canonicalAlg + "'");
+            }
+        }
+        return Map.copyOf(indexed);
     }
 
     static String validateAndNormalizeAlg(String alg) {

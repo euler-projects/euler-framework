@@ -103,19 +103,19 @@ class DataEncryptionManagementEndpointTest {
         assertThat(algsJson.toString()).contains("A256GCM", "A128GCM", "A256CBC-HS512");
 
         // 2. Seed ACTIVE, PENDING, DEPRECATED, RETIRED, and asymmetric keys via JwkManageService SPI
-        this.jwkManageService.createJwk(new JwkEntry("A256GCM", "k1", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.ACTIVE));
-        this.jwkManageService.createJwk(new JwkEntry("A256GCM", "k2", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.ACTIVE));
-        this.jwkManageService.createJwk(new JwkEntry("A128GCM", "k128", KeyGenerators.secureRandom(16).generateKey(), JwkStatus.ACTIVE));
-        this.jwkManageService.createJwk(new JwkEntry("A256GCM", "k-pending", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.PENDING));
-        this.jwkManageService.createJwk(new JwkEntry("A256GCM", "k-deprecated", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.DEPRECATED));
-        this.jwkManageService.createJwk(new JwkEntry("A256GCM", "k-retired", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.RETIRED));
+        this.jwkManageService.saveJwk(new JwkEntry("A256GCM", "k1", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.ACTIVE));
+        this.jwkManageService.saveJwk(new JwkEntry("A256GCM", "k2", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.ACTIVE));
+        this.jwkManageService.saveJwk(new JwkEntry("A128GCM", "k128", KeyGenerators.secureRandom(16).generateKey(), JwkStatus.ACTIVE));
+        this.jwkManageService.saveJwk(new JwkEntry("A256GCM", "k-pending", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.PENDING));
+        this.jwkManageService.saveJwk(new JwkEntry("A256GCM", "k-deprecated", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.DEPRECATED));
+        this.jwkManageService.saveJwk(new JwkEntry("A256GCM", "k-retired", KeyGenerators.secureRandom(32).generateKey(), JwkStatus.RETIRED));
         ECKey ecKey = new ECKeyGenerator(Curve.P_256)
                 .keyID("ec-sig-1")
                 .algorithm(JWSAlgorithm.ES256)
                 .keyUse(KeyUse.SIGNATURE)
                 .issueTime(new Date(1_700_000_000_000L))
                 .generate();
-        this.jwkManageService.createJwk(new JwkEntry(ecKey, JwkStatus.ACTIVE));
+        this.jwkManageService.saveJwk(new JwkEntry(ecKey, JwkStatus.ACTIVE));
 
         // 2b. GET /crypto/encryption-keys returns ONLY eligible ACTIVE symmetric keys without key material
         MvcResult allAvailableRes = this.mockMvc.perform(get("/crypto/encryption-keys"))
@@ -341,7 +341,7 @@ class DataEncryptionManagementEndpointTest {
         private final Map<String, JwkEntry> entries = new LinkedHashMap<>();
 
         @Override
-        public JwkMetadata createJwk(JwkEntry entry) {
+        public JwkMetadata saveJwk(JwkEntry entry) {
             if (this.entries.containsKey(entry.kid())) {
                 throw new KeyAlreadyExistsException(entry.kid(), this.entries.get(entry.kid()).alg());
             }

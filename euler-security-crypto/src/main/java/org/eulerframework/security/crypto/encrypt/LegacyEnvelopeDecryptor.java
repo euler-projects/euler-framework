@@ -46,7 +46,7 @@ import java.util.Map;
  * </ul>
  *
  * <p>Read-only in production: new writes always emit standard JOSE
- * ({@link JweDataEncryptor} or {@link PlainDataEncryptor}).
+ * ({@link JweTextEncryptor} or {@link PlainJoseTextEncryptor}).
  */
 final class LegacyEnvelopeDecryptor {
 

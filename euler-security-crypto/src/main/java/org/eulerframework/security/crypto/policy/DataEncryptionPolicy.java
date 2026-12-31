@@ -23,11 +23,11 @@ import java.util.Locale;
 
 /**
  * Immutable runtime snapshot of the active data-encryption policy consumed by
- * {@code DelegatingDataEncryptor}.
+ * {@code DelegatingTextEncryptor}.
  *
  * <ul>
  *   <li>When {@code enabled == false}: new writes emit RFC 7515 Unsecured
- *       JOSE via {@code PlainDataEncryptor} ({@code "alg": "none"}), while
+ *       JOSE via {@code PlainJoseTextEncryptor} ({@code "alg": "none"}), while
  *       existing encrypted values continue to decrypt via their embedded
  *       {@code kid}. {@code alg} and {@code kid} may optionally retain the
  *       previously configured algorithm and key (either both present or both
@@ -35,7 +35,7 @@ import java.util.Locale;
  *       original key.</li>
  *   <li>When {@code enabled == true}: {@code alg} (normalized upper-case JWA
  *       algorithm identifier, e.g. {@code "A256GCM"}) and {@code kid} are both
- *       non-blank, directing new writes to {@code KeyedDataEncryptor#encrypt(String, String)}.</li>
+ *       non-blank, directing new writes to {@code KeyedTextEncryptor#encrypt(String, String)}.</li>
  * </ul>
  *
  * @param enabled whether data encryption is active for new writes

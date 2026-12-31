@@ -17,17 +17,19 @@ package org.eulerframework.security.crypto.encrypt;
 
 import org.eulerframework.security.jwk.JwkRepository;
 import org.eulerframework.security.jwk.JwkStatus;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 
 /**
- * Extension of {@link DataEncryptor} for algorithms that encrypt using an
- * explicit key identifier ({@code kid}) resolved from a {@link JwkRepository}.
+ * Extension of Spring Security's {@link TextEncryptor} for algorithms that
+ * encrypt using an explicit key identifier ({@code kid}) resolved from a
+ * {@link JwkRepository}.
  *
- * <p>Allows policy-driven dispatchers such as {@link DelegatingDataEncryptor}
+ * <p>Allows policy-driven dispatchers such as {@link DelegatingTextEncryptor}
  * to supply the active {@code kid} dynamically on each
  * {@link #encrypt(String, String)} invocation without coupling
  * {@link JwkRepository} to a consumer-specific {@code primary} designation.
  */
-public interface KeyedDataEncryptor extends DataEncryptor {
+public interface KeyedTextEncryptor extends TextEncryptor {
 
     /**
      * Encrypts {@code plaintext} using the {@link JwkStatus#ACTIVE} key

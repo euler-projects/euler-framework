@@ -13,18 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms.web.servlet;
+package org.eulerframework.security.jwk.web.servlet;
 
 import jakarta.servlet.ServletException;
-import org.eulerframework.security.crypto.encrypt.JweDataEncryptor;
-import org.eulerframework.security.crypto.keygen.DefaultKeyMaterialGenerator;
-import org.eulerframework.security.crypto.keygen.KeyMaterialGenerator;
 import org.eulerframework.security.jwk.DefaultJwkMetadata;
 import org.eulerframework.security.jwk.IllegalKeyStateTransitionException;
-import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkManageService;
 import org.eulerframework.security.jwk.JwkMetadata;
-import org.eulerframework.security.jwk.JwkStatus;
 import org.eulerframework.security.jwk.KeyAlreadyExistsException;
 import org.eulerframework.security.jwk.KeyNotFoundException;
 import org.jspecify.annotations.Nullable;
@@ -32,7 +27,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.util.Assert;
-import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
@@ -41,43 +35,34 @@ import org.springframework.web.servlet.function.ServerResponse;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * Functional Spring WebMVC administrative endpoint for managing persistent
- * cryptographic keys via {@link JwkManageService}.
+ * RFC 7517 JWKs via a {@link JwkManageService}.
  *
- * <p>Decoupled from Spring Boot configuration property names: callers (such as
- * {@code euler-boot-autoconfigure}) pass the mount {@code basePath} directly
- * to {@link #routerFunction(String)}, allowing multiple keystores to be mounted
- * at distinct paths if needed.
+ * <p>Designed to be instantiated multiple times—each instance binds to its own
+ * {@link JwkManageService} (for example a data-encryption DEK keystore or an
+ * OAuth2 signing keystore) and mounts under a caller-supplied {@code basePath}
+ * via {@link #routerFunction(String)}. Key material generation is delegated
+ * entirely to {@link JwkManageService#generateJwk(JwkMetadata)}.
  *
  * <h2>Routes (relative to {@code basePath})</h2>
  * <ul>
  *   <li>{@code GET <basePath>} ({@code ?alg=}) &mdash; list managed keys as {@link JwkMetadata}</li>
  *   <li>{@code GET <basePath>/{kid}} &mdash; fetch a single key by globally unique {@code kid}</li>
- *   <li>{@code POST <basePath>} &mdash; generate and persist a new {@code ACTIVE} symmetric key</li>
+ *   <li>{@code POST <basePath>} &mdash; generate and persist a new key via {@link JwkManageService#generateJwk(JwkMetadata)}</li>
  *   <li>{@code PUT <basePath>/{kid}} &mdash; full-overwrite mutable key state ({@code status})</li>
  *   <li>{@code PATCH <basePath>/{kid}} &mdash; partially update mutable key state ({@code status})</li>
  *   <li>{@code DELETE <basePath>/{kid}} &mdash; permanently delete a key</li>
  * </ul>
  */
-public class KmsKeyManagementEndpoint {
+public class JwkManagementEndpoint {
 
     private final JwkManageService jwkManageService;
-    private final KeyMaterialGenerator keyMaterialGenerator;
 
-    public KmsKeyManagementEndpoint(JwkManageService jwkManageService) {
-        this(jwkManageService, new DefaultKeyMaterialGenerator());
-    }
-
-    public KmsKeyManagementEndpoint(JwkManageService jwkManageService,
-                                    KeyMaterialGenerator keyMaterialGenerator) {
+    public JwkManagementEndpoint(JwkManageService jwkManageService) {
         this.jwkManageService = Objects.requireNonNull(jwkManageService, "jwkManageService must not be null");
-        this.keyMaterialGenerator = Objects.requireNonNull(
-                keyMaterialGenerator, "keyMaterialGenerator must not be null");
     }
 
     public RouterFunction<ServerResponse> routerFunction(String basePath) {
@@ -126,22 +111,9 @@ public class KmsKeyManagementEndpoint {
 
     private ServerResponse generateKey(ServerRequest request) {
         DefaultJwkMetadata payload = readOptionalBody(request, DefaultJwkMetadata.class);
-        if (payload != null && payload.getStatus() != null && payload.getStatus() != JwkStatus.ACTIVE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Newly generated keys must have ACTIVE status");
-        }
-        String alg = (payload != null && StringUtils.hasText(payload.getAlg()))
-                ? Objects.requireNonNull(payload.getAlg())
-                : JweDataEncryptor.DEFAULT_ALGORITHM;
-        String requestedKid = payload != null ? payload.getKid() : null;
-        String resolvedKid = StringUtils.hasText(requestedKid)
-                ? Objects.requireNonNull(requestedKid)
-                : UUID.randomUUID().toString();
+        JwkMetadata spec = payload != null ? payload : new DefaultJwkMetadata();
         try {
-            String canonicalAlg = alg.toUpperCase(Locale.ROOT);
-            byte[] material = this.keyMaterialGenerator.generateKeyMaterial(canonicalAlg);
-            JwkMetadata created = this.jwkManageService.createJwk(
-                    new JwkEntry(canonicalAlg, resolvedKid, material, JwkStatus.ACTIVE));
+            JwkMetadata created = this.jwkManageService.generateJwk(spec);
             return ServerResponse.status(HttpStatus.CREATED)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(created);
@@ -151,6 +123,9 @@ public class KmsKeyManagementEndpoint {
         }
         catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        }
+        catch (UnsupportedOperationException ex) {
+            throw new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), ex);
         }
     }
 
