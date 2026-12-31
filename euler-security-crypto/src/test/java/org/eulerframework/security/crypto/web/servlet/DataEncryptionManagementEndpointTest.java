@@ -134,6 +134,20 @@ class DataEncryptionManagementEndpointTest {
         assertThat(a128Keys.get(0).get("kid").asString()).isEqualTo("k128");
         assertThat(a128Keys.get(0).get("alg").asString()).isEqualTo("A128GCM");
         assertThat(a128Keys.get(0).get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(a128Keys.get(0).get("fingerprint").asString()).isNotBlank();
+
+        // Single-key lookup returns full metadata including SHA-256 fingerprint, or 404 when absent
+        MvcResult singleKeyRes = this.mockMvc.perform(get("/crypto/encryption-keys/k1"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode singleKey = JSON.readTree(singleKeyRes.getResponse().getContentAsString());
+        assertThat(singleKey.get("kid").asString()).isEqualTo("k1");
+        assertThat(singleKey.get("alg").asString()).isEqualTo("A256GCM");
+        assertThat(singleKey.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(singleKey.get("fingerprint").asString()).isNotBlank();
+
+        this.mockMvc.perform(get("/crypto/encryption-keys/non-existent"))
+                .andExpect(status().isNotFound());
 
         MvcResult unsupportedAlgRes = this.mockMvc.perform(get("/crypto/encryption-keys").param("alg", "ES256"))
                 .andExpect(status().isOk())
@@ -173,7 +187,7 @@ class DataEncryptionManagementEndpointTest {
                         .content("{\"enabled\":true,\"alg\":\"A256GCM\",\"kid\":\"non-existent\"}"))
                 .andExpect(status().isBadRequest());
 
-        // 6. Disabling clears alg/kid back to plaintext mode
+        // 6. Disabling preserves previously configured alg/kid in SettingStore so re-enabling restores the same key
         MvcResult disableRes = this.mockMvc.perform(put("/crypto/encryption-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":false}"))
@@ -181,8 +195,45 @@ class DataEncryptionManagementEndpointTest {
                 .andReturn();
         JsonNode disabledPolicy = JSON.readTree(disableRes.getResponse().getContentAsString());
         assertThat(disabledPolicy.get("enabled").asBoolean()).isFalse();
-        assertThat(disabledPolicy.get("alg").isNull()).isTrue();
-        assertThat(disabledPolicy.get("kid").isNull()).isTrue();
+        assertThat(disabledPolicy.get("alg").asString()).isEqualTo("A256GCM");
+        assertThat(disabledPolicy.get("kid").asString()).isEqualTo("k2");
+
+        // Verify persisted setting survives a fresh GET and re-enables cleanly via PATCH {"enabled":true}
+        MvcResult reloadedDisabledRes = this.mockMvc.perform(get("/crypto/encryption-policy"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode reloadedDisabled = JSON.readTree(reloadedDisabledRes.getResponse().getContentAsString());
+        assertThat(reloadedDisabled.get("enabled").asBoolean()).isFalse();
+        assertThat(reloadedDisabled.get("alg").asString()).isEqualTo("A256GCM");
+        assertThat(reloadedDisabled.get("kid").asString()).isEqualTo("k2");
+
+        MvcResult reenableRes = this.mockMvc.perform(patch("/crypto/encryption-policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode reenabledPolicy = JSON.readTree(reenableRes.getResponse().getContentAsString());
+        assertThat(reenabledPolicy.get("enabled").asBoolean()).isTrue();
+        assertThat(reenabledPolicy.get("alg").asString()).isEqualTo("A256GCM");
+        assertThat(reenabledPolicy.get("kid").asString()).isEqualTo("k2");
+
+        // 7. Disabling still succeeds even if the retained key was later retired
+        this.jwkManageService.patchJwk(new DefaultJwkMetadata("k2", null, null, null, null, null, JwkStatus.RETIRED));
+        MvcResult disableWithRetiredKeyRes = this.mockMvc.perform(patch("/crypto/encryption-policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode disabledWithRetiredKey = JSON.readTree(disableWithRetiredKeyRes.getResponse().getContentAsString());
+        assertThat(disabledWithRetiredKey.get("enabled").asBoolean()).isFalse();
+        assertThat(disabledWithRetiredKey.get("alg").asString()).isEqualTo("A256GCM");
+        assertThat(disabledWithRetiredKey.get("kid").asString()).isEqualTo("k2");
+
+        // Re-enabling while the retained key is retired fails with 409 Conflict
+        this.mockMvc.perform(patch("/crypto/encryption-policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isConflict());
     }
 
     @Test

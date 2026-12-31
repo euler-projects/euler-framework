@@ -73,6 +73,12 @@ public interface JwkMetadata {
     @Nullable JwkStatus getStatus();
 
     /**
+     * Unpadded Base64URL-encoded SHA-256 fingerprint of this JWK entry, or
+     * {@code null} when unspecified.
+     */
+    @Nullable String getFingerprint();
+
+    /**
      * Hydrates this descriptor's non-secret metadata from an immutable
      * {@link JwkEntry} snapshot, deliberately omitting private/secret key
      * material.

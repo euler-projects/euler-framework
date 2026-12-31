@@ -35,6 +35,7 @@ public class DefaultJwkMetadata implements JwkMetadata {
     private @Nullable Instant iat;
     private @Nullable Boolean hasPrivate;
     private @Nullable JwkStatus status;
+    private @Nullable String fingerprint;
 
     public DefaultJwkMetadata() {
     }
@@ -54,6 +55,17 @@ public class DefaultJwkMetadata implements JwkMetadata {
                               @Nullable Instant iat,
                               @Nullable Boolean hasPrivate,
                               @Nullable JwkStatus status) {
+        this(kid, kty, alg, use, iat, hasPrivate, status, null);
+    }
+
+    public DefaultJwkMetadata(@Nullable String kid,
+                              @Nullable String kty,
+                              @Nullable String alg,
+                              @Nullable String use,
+                              @Nullable Instant iat,
+                              @Nullable Boolean hasPrivate,
+                              @Nullable JwkStatus status,
+                              @Nullable String fingerprint) {
         this.kid = kid;
         this.kty = kty;
         this.alg = alg;
@@ -61,6 +73,7 @@ public class DefaultJwkMetadata implements JwkMetadata {
         this.iat = iat;
         this.hasPrivate = hasPrivate;
         this.status = status;
+        this.fingerprint = fingerprint;
     }
 
     public static DefaultJwkMetadata from(JwkEntry entry) {
@@ -134,6 +147,15 @@ public class DefaultJwkMetadata implements JwkMetadata {
     }
 
     @Override
+    public @Nullable String getFingerprint() {
+        return this.fingerprint;
+    }
+
+    public void setFingerprint(@Nullable String fingerprint) {
+        this.fingerprint = fingerprint;
+    }
+
+    @Override
     public void reloadJwkEntry(JwkEntry jwkEntry) {
         Assert.notNull(jwkEntry, "jwkEntry must not be null");
         this.kid = jwkEntry.kid();
@@ -143,6 +165,7 @@ public class DefaultJwkMetadata implements JwkMetadata {
         this.iat = jwkEntry.iat();
         this.hasPrivate = jwkEntry.hasPrivateKey();
         this.status = jwkEntry.status();
+        this.fingerprint = JwkUtils.encodeFingerprint(jwkEntry.fingerprint());
     }
 
     @Override
@@ -159,12 +182,14 @@ public class DefaultJwkMetadata implements JwkMetadata {
                 && Objects.equals(this.use, that.use)
                 && Objects.equals(this.iat, that.iat)
                 && Objects.equals(this.hasPrivate, that.hasPrivate)
-                && this.status == that.status;
+                && this.status == that.status
+                && Objects.equals(this.fingerprint, that.fingerprint);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.kid, this.kty, this.alg, this.use, this.iat, this.hasPrivate, this.status);
+        return Objects.hash(
+                this.kid, this.kty, this.alg, this.use, this.iat, this.hasPrivate, this.status, this.fingerprint);
     }
 
     @Override
@@ -174,6 +199,7 @@ public class DefaultJwkMetadata implements JwkMetadata {
                 + ", alg=" + this.alg
                 + ", use=" + this.use
                 + ", status=" + this.status
-                + ", hasPrivate=" + this.hasPrivate + '}';
+                + ", hasPrivate=" + this.hasPrivate
+                + ", fingerprint=" + this.fingerprint + '}';
     }
 }

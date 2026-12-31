@@ -107,7 +107,7 @@ public class JdbcJwkManageService implements JwkManageService {
     // @formatter:on
 
     private record MetadataRow(String kid, String kty, String alg, @Nullable String use,
-                               boolean hasPrivate, Instant iat, JwkStatus status) {
+                               boolean hasPrivate, Instant iat, JwkStatus status, byte[] fingerprint) {
     }
 
     private record PublicRow(String kid, String alg, JwkStatus status, String publicJwkJson) {
@@ -134,7 +134,8 @@ public class JdbcJwkManageService implements JwkManageService {
                 rs.getString(COLUMN_KEY_USE),
                 rs.getBoolean(ALIAS_HAS_PRIVATE),
                 iatTs != null ? iatTs.toInstant() : Instant.EPOCH,
-                JwkStatus.valueOf(rs.getString(COLUMN_STATUS)));
+                JwkStatus.valueOf(rs.getString(COLUMN_STATUS)),
+                rs.getBytes(COLUMN_FINGERPRINT));
     };
 
     private static final RowMapper<PublicRow> PUBLIC_ROW_MAPPER = (rs, rowNum) -> new PublicRow(
@@ -200,7 +201,7 @@ public class JdbcJwkManageService implements JwkManageService {
 
         String metadataCols = String.join(", ",
                 COLUMN_KID, COLUMN_KTY, COLUMN_ALG, COLUMN_KEY_USE,
-                HAS_PRIVATE_EXPR, COLUMN_IAT, COLUMN_STATUS);
+                HAS_PRIVATE_EXPR, COLUMN_IAT, COLUMN_STATUS, COLUMN_FINGERPRINT);
         String publicCols = String.join(", ",
                 COLUMN_KID, COLUMN_ALG, COLUMN_STATUS, COLUMN_PUBLIC_JWK);
         String statusMutationCols = String.join(", ",
@@ -296,7 +297,8 @@ public class JdbcJwkManageService implements JwkManageService {
         }
 
         DefaultJwkMetadata created = new DefaultJwkMetadata(
-                kid, entry.kty(), canonicalAlg, entry.keyUse(), entry.iat(), entry.hasPrivateKey(), entry.status());
+                kid, entry.kty(), canonicalAlg, entry.keyUse(), entry.iat(), entry.hasPrivateKey(),
+                entry.status(), JwkUtils.encodeFingerprint(fingerprint));
         log.info("Created JWK: kty={}, alg={}, kid={}, status={}",
                 created.getKty(), created.getAlg(), created.getKid(), created.getStatus());
         return created;
@@ -494,7 +496,8 @@ public class JdbcJwkManageService implements JwkManageService {
 
     private static DefaultJwkMetadata toJwkMetadata(MetadataRow row) {
         return new DefaultJwkMetadata(
-                row.kid(), row.kty(), row.alg(), row.use(), row.iat(), row.hasPrivate(), row.status());
+                row.kid(), row.kty(), row.alg(), row.use(), row.iat(), row.hasPrivate(),
+                row.status(), JwkUtils.encodeFingerprint(row.fingerprint()));
     }
 
     private JwkEntry toJwkEntry(PersistedRow row) {

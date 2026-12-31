@@ -161,12 +161,11 @@ public class SettingStoreDataEncryptionPolicySource implements DataEncryptionPol
         try {
             Map<String, Object> json = JSONObjectUtils.parse(raw);
             boolean enabled = JSONObjectUtils.getBoolean(json, "enabled");
-            if (!enabled) {
-                return DataEncryptionPolicy.DISABLED;
-            }
             String alg = JSONObjectUtils.getString(json, "alg");
             String kid = JSONObjectUtils.getString(json, "kid");
-            return DataEncryptionPolicy.enabled(alg, kid);
+            return enabled
+                    ? DataEncryptionPolicy.enabled(alg, kid)
+                    : DataEncryptionPolicy.disabled(alg, kid);
         }
         catch (ParseException | IllegalArgumentException ex) {
             throw new IllegalStateException("Failed to deserialize DataEncryptionPolicy from setting value", ex);

@@ -61,6 +61,7 @@ import java.util.Set;
  *   <li>{@code PATCH <basePath>/encryption-policy} &mdash; partially update the data-encryption policy</li>
  *   <li>{@code GET <basePath>/encryption-algorithms} &mdash; list supported JWA data-encryption algorithms</li>
  *   <li>{@code GET <basePath>/encryption-keys} ({@code ?alg=}) &mdash; list {@link JwkMetadata} candidates eligible for binding</li>
+ *   <li>{@code GET <basePath>/encryption-keys/{kid}} &mdash; fetch {@link JwkMetadata} (including fingerprint) for a single key</li>
  * </ul>
  */
 public class DataEncryptionManagementEndpoint {
@@ -102,6 +103,7 @@ public class DataEncryptionManagementEndpoint {
                 .PATCH(prefix + "/encryption-policy", this::patchPolicy)
                 .GET(prefix + "/encryption-algorithms", this::listSupportedAlgorithms)
                 .GET(prefix + "/encryption-keys", this::listAvailableKeys)
+                .GET(prefix + "/encryption-keys/{kid}", this::getKeyMetadata)
                 .build();
     }
 
@@ -141,14 +143,33 @@ public class DataEncryptionManagementEndpoint {
         }
     }
 
+    private ServerResponse getKeyMetadata(ServerRequest request) {
+        String kid = request.pathVariable("kid");
+        try {
+            String validKid = validateKid(kid);
+            JwkMetadata key = this.jwkRepository.getMetadata(validKid);
+            if (key == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Key not found with kid '" + validKid + "'");
+            }
+            return ServerResponse.ok()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(key);
+        }
+        catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        }
+    }
+
     private ServerResponse updatePolicy(ServerRequest request) {
         PolicyUpdatePayload payload = readBody(request, PolicyUpdatePayload.class);
         try {
             if (payload.enabled() == null) {
                 throw new IllegalArgumentException("enabled must not be null");
             }
-            DataEncryptionPolicy resolved = validateAndResolvePolicy(
-                    payload.enabled(), payload.alg(), payload.kid());
+            DataEncryptionPolicy current = this.policySource.loadPolicy();
+            DataEncryptionPolicy resolved = resolvePolicy(
+                    current, payload.enabled(), payload.alg(), payload.kid());
             DataEncryptionPolicy saved = this.policySource.savePolicy(resolved);
             return ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
@@ -186,8 +207,8 @@ public class DataEncryptionManagementEndpoint {
                 effectiveAlg = current.alg();
             }
 
-            DataEncryptionPolicy resolved = validateAndResolvePolicy(
-                    effectiveEnabled, effectiveAlg, effectiveKid);
+            DataEncryptionPolicy resolved = resolvePolicy(
+                    current, effectiveEnabled, effectiveAlg, effectiveKid);
             DataEncryptionPolicy saved = this.policySource.savePolicy(resolved);
             return ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
@@ -217,12 +238,33 @@ public class DataEncryptionManagementEndpoint {
                 && this.supportedAlgorithms.contains(keyAlg.toUpperCase(Locale.ROOT));
     }
 
-    private DataEncryptionPolicy validateAndResolvePolicy(boolean enabled,
-                                                          @Nullable String requestedAlg,
-                                                          @Nullable String requestedKid) {
-        if (!enabled) {
-            return DataEncryptionPolicy.DISABLED;
+    private DataEncryptionPolicy resolvePolicy(DataEncryptionPolicy current,
+                                               boolean enabled,
+                                               @Nullable String requestedAlg,
+                                               @Nullable String requestedKid) {
+        if (enabled) {
+            return validateAndResolveActivePolicy(requestedAlg, requestedKid);
         }
+        // Disabling preserves previously configured alg/kid unless explicitly replaced.
+        if (!StringUtils.hasText(requestedAlg) && !StringUtils.hasText(requestedKid)) {
+            return DataEncryptionPolicy.disabled(current.alg(), current.kid());
+        }
+        boolean sameAsCurrentKid = StringUtils.hasText(requestedKid)
+                && Objects.equals(requestedKid, current.kid());
+        boolean algMatchesCurrent = !StringUtils.hasText(requestedAlg)
+                || (current.alg() != null && requestedAlg.equalsIgnoreCase(current.alg()));
+        if (sameAsCurrentKid && algMatchesCurrent) {
+            return DataEncryptionPolicy.disabled(current.alg(), current.kid());
+        }
+        if (!StringUtils.hasText(requestedKid) && algMatchesCurrent && current.kid() != null) {
+            return DataEncryptionPolicy.disabled(current.alg(), current.kid());
+        }
+        DataEncryptionPolicy validated = validateAndResolveActivePolicy(requestedAlg, requestedKid);
+        return DataEncryptionPolicy.disabled(validated.alg(), validated.kid());
+    }
+
+    private DataEncryptionPolicy validateAndResolveActivePolicy(@Nullable String requestedAlg,
+                                                                @Nullable String requestedKid) {
         if (!StringUtils.hasText(requestedKid)) {
             throw new IllegalArgumentException("kid is required when data encryption is enabled");
         }

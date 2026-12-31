@@ -63,6 +63,17 @@ public final class JwkUtils {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest());
     }
 
+    /**
+     * Encode a raw SHA-256 fingerprint byte array as an unpadded Base64URL
+     * string for metadata display and transport.
+     */
+    public static @Nullable String encodeFingerprint(@Nullable byte[] fingerprint) {
+        if (fingerprint == null || fingerprint.length == 0) {
+            return null;
+        }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(fingerprint);
+    }
+
     private static MessageDigest getDigest() {
         try {
             return MessageDigest.getInstance("SHA-256");
