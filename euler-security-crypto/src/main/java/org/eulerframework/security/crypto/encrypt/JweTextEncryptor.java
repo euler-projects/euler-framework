@@ -25,6 +25,7 @@ import com.nimbusds.jose.crypto.DirectDecrypter;
 import com.nimbusds.jose.crypto.DirectEncrypter;
 import org.eulerframework.security.jwk.JwkEntry;
 import org.eulerframework.security.jwk.JwkRepository;
+import org.eulerframework.security.crypto.keygen.SymmetricJwkKeyGenerator;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -58,14 +59,8 @@ import java.util.function.Supplier;
 public final class JweTextEncryptor implements KeyedTextEncryptor {
 
     /** Standard JWA symmetric {@link EncryptionMethod}s supported by {@link DirectEncrypter}. */
-    public static final List<EncryptionMethod> SUPPORTED_ENCRYPTION_METHODS = List.of(
-            EncryptionMethod.A128GCM,
-            EncryptionMethod.A192GCM,
-            EncryptionMethod.A256GCM,
-            EncryptionMethod.A128CBC_HS256,
-            EncryptionMethod.A192CBC_HS384,
-            EncryptionMethod.A256CBC_HS512
-    );
+    public static final List<EncryptionMethod> SUPPORTED_ENCRYPTION_METHODS =
+            SymmetricJwkKeyGenerator.SUPPORTED_ENCRYPTION_METHODS;
 
     private final EncryptionMethod encryptionMethod;
     private final int expectedKeyLengthBytes;

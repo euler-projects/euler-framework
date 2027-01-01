@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.jwk.vault;
 
 import com.nimbusds.jose.jwk.JWK;
 

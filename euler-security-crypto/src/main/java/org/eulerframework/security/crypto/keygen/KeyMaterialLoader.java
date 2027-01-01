@@ -16,7 +16,6 @@
 package org.eulerframework.security.crypto.keygen;
 
 import com.nimbusds.jose.EncryptionMethod;
-import org.eulerframework.security.crypto.encrypt.JweTextEncryptor;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -159,7 +158,7 @@ public final class KeyMaterialLoader {
     }
 
     private static int resolveExpectedKeyLengthBytes(String alg) {
-        for (EncryptionMethod method : JweTextEncryptor.SUPPORTED_ENCRYPTION_METHODS) {
+        for (EncryptionMethod method : SymmetricJwkKeyGenerator.SUPPORTED_ENCRYPTION_METHODS) {
             if (method.getName().equalsIgnoreCase(alg)) {
                 return method.cekBitLength() / 8;
             }

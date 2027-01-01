@@ -13,7 +13,7 @@
     <artifactId>euler-security-crypto</artifactId>
     <name>Euler Security Crypto</name>
     <url>https://eulerproject.io/euler-framework</url>
-    <description>Core cryptographic primitives, RFC 7517 JWK SPIs and management REST endpoint, data-encryption policy management and policy REST endpoint for Euler Framework.</description>
+    <description>Core cryptographic primitives, RFC 7517 JWK SPIs and management REST endpoint, KEK-protected JWK vault, and data-encryption policy management for Euler Framework.</description>
 
     <dependencies>
         <dependency>
@@ -54,6 +54,11 @@
 
         <dependency>
             <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
             <optional>true</optional>
         </dependency>
@@ -76,6 +81,11 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

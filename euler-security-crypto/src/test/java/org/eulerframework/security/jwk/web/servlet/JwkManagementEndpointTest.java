@@ -71,29 +71,29 @@ class JwkManagementEndpointTest {
     void setUp() {
         this.manageService = new InMemoryJwkManageService(true);
         this.endpoint = new JwkManagementEndpoint(this.manageService);
-        this.mockMvc = MockMvcBuilders.routerFunctions(this.endpoint.routerFunction("/kms/keys")).build();
+        this.mockMvc = MockMvcBuilders.routerFunctions(this.endpoint.routerFunction("/jwks")).build();
     }
 
     @Test
     void keyCrudEndpointsManageSymmetricAndAsymmetricLifecycleWithoutLeakingKeyMaterial() throws Exception {
         // 1. Missing alg, RETIRED status, or unknown alg via POST is rejected -> 400 Bad Request
-        this.mockMvc.perform(post("/kms/keys"))
+        this.mockMvc.perform(post("/jwks"))
                 .andExpect(status().isBadRequest());
-        this.mockMvc.perform(post("/kms/keys")
+        this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());
-        this.mockMvc.perform(post("/kms/keys")
+        this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"A256GCM\",\"kid\":\"bad-retired\",\"status\":\"RETIRED\"}"))
                 .andExpect(status().isBadRequest());
-        this.mockMvc.perform(post("/kms/keys")
+        this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"UNKNOWN_ALG\"}"))
                 .andExpect(status().isBadRequest());
 
         // 2. POST with alg only generates a random-kid ACTIVE symmetric key
-        MvcResult autoKidRes = this.mockMvc.perform(post("/kms/keys")
+        MvcResult autoKidRes = this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"A256GCM\"}"))
                 .andExpect(status().isCreated())
@@ -105,11 +105,11 @@ class JwkManagementEndpointTest {
         assertThat(randomJson.get("kty").asString()).isEqualTo("oct");
         assertThat(randomJson.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(randomJson.get("fingerprint").asString()).isNotBlank();
-        this.mockMvc.perform(delete("/kms/keys/" + randomKid))
+        this.mockMvc.perform(delete("/jwks/" + randomKid))
                 .andExpect(status().isNoContent());
 
         // 3. Create symmetric k1 as ACTIVE; verify DTO response has no secret material or internal columns
-        MvcResult createK1Res = this.mockMvc.perform(post("/kms/keys")
+        MvcResult createK1Res = this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"A256GCM\",\"kid\":\"k1\"}"))
                 .andExpect(status().isCreated())
@@ -128,13 +128,13 @@ class JwkManagementEndpointTest {
         assertThat(k1Json.has("createdDate")).isFalse();
 
         // Duplicate kid -> 409 Conflict
-        this.mockMvc.perform(post("/kms/keys")
+        this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"A256GCM\",\"kid\":\"k1\"}"))
                 .andExpect(status().isConflict());
 
         // 4. Create asymmetric EC signing key in PENDING status
-        MvcResult createEcRes = this.mockMvc.perform(post("/kms/keys")
+        MvcResult createEcRes = this.mockMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"ES256\",\"kid\":\"ec-1\",\"status\":\"PENDING\"}"))
                 .andExpect(status().isCreated())
@@ -148,24 +148,24 @@ class JwkManagementEndpointTest {
         assertThat(ecJson.has("d")).isFalse();
 
         // 5. List & filter by alg & get
-        MvcResult listAllRes = this.mockMvc.perform(get("/kms/keys"))
+        MvcResult listAllRes = this.mockMvc.perform(get("/jwks"))
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(JSON.readTree(listAllRes.getResponse().getContentAsString())).hasSize(2);
 
-        MvcResult listAesRes = this.mockMvc.perform(get("/kms/keys?alg=A256GCM"))
+        MvcResult listAesRes = this.mockMvc.perform(get("/jwks?alg=A256GCM"))
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(JSON.readTree(listAesRes.getResponse().getContentAsString())).hasSize(1);
 
-        MvcResult getK1Res = this.mockMvc.perform(get("/kms/keys/k1"))
+        MvcResult getK1Res = this.mockMvc.perform(get("/jwks/k1"))
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(JSON.readTree(getK1Res.getResponse().getContentAsString()).get("kid").asString())
                 .isEqualTo("k1");
 
         // 6. PATCH & PUT lifecycle transitions
-        MvcResult patchRes = this.mockMvc.perform(patch("/kms/keys/k1")
+        MvcResult patchRes = this.mockMvc.perform(patch("/jwks/k1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"DEPRECATED\"}"))
                 .andExpect(status().isOk())
@@ -173,12 +173,12 @@ class JwkManagementEndpointTest {
         assertThat(JSON.readTree(patchRes.getResponse().getContentAsString()).get("status").asString())
                 .isEqualTo("DEPRECATED");
 
-        this.mockMvc.perform(put("/kms/keys/k1")
+        this.mockMvc.perform(put("/jwks/k1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());
 
-        MvcResult retireRes = this.mockMvc.perform(put("/kms/keys/k1")
+        MvcResult retireRes = this.mockMvc.perform(put("/jwks/k1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"RETIRED\"}"))
                 .andExpect(status().isOk())
@@ -187,9 +187,9 @@ class JwkManagementEndpointTest {
                 .isEqualTo("RETIRED");
 
         // 7. DELETE & 404
-        this.mockMvc.perform(delete("/kms/keys/k1"))
+        this.mockMvc.perform(delete("/jwks/k1"))
                 .andExpect(status().isNoContent());
-        this.mockMvc.perform(get("/kms/keys/k1"))
+        this.mockMvc.perform(get("/jwks/k1"))
                 .andExpect(status().isNotFound());
     }
 
@@ -197,9 +197,9 @@ class JwkManagementEndpointTest {
     void returnsMethodNotAllowedWhenBackingServiceDoesNotSupportOnlineGeneration() throws Exception {
         JwkManageService generationUnsupportedService = new InMemoryJwkManageService(false);
         MockMvc readOnlyGenMvc = MockMvcBuilders.routerFunctions(
-                new JwkManagementEndpoint(generationUnsupportedService).routerFunction("/kms/keys")).build();
+                new JwkManagementEndpoint(generationUnsupportedService).routerFunction("/jwks")).build();
 
-        readOnlyGenMvc.perform(post("/kms/keys")
+        readOnlyGenMvc.perform(post("/jwks")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"alg\":\"A256GCM\"}"))
                 .andExpect(status().isMethodNotAllowed());
@@ -232,7 +232,7 @@ class JwkManagementEndpointTest {
         multiMvc.perform(get("/internal/crypto/keys/sig-1")).andExpect(status().isNotFound());
         multiMvc.perform(get("/internal/oauth2/keys/sig-1")).andExpect(status().isOk());
         multiMvc.perform(get("/internal/oauth2/keys/dek-1")).andExpect(status().isNotFound());
-        multiMvc.perform(get("/kms/keys")).andExpect(status().isNotFound());
+        multiMvc.perform(get("/jwks")).andExpect(status().isNotFound());
     }
 
     private static final class InMemoryJwkManageService implements JwkManageService {

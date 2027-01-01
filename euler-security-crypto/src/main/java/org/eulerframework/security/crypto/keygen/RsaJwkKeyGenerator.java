@@ -26,6 +26,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -35,6 +36,16 @@ import java.util.UUID;
  * ({@code RS256/384/512}, {@code PS256/384/512}).
  */
 public final class RsaJwkKeyGenerator implements JwkKeyGenerator {
+
+    /** Standard RSA JWS algorithms supported out of the box. */
+    public static final List<JWSAlgorithm> SUPPORTED_ALGORITHMS = List.of(
+            JWSAlgorithm.RS256,
+            JWSAlgorithm.RS384,
+            JWSAlgorithm.RS512,
+            JWSAlgorithm.PS256,
+            JWSAlgorithm.PS384,
+            JWSAlgorithm.PS512
+    );
 
     public static final int DEFAULT_KEY_SIZE = 2048;
     public static final int MIN_KEY_SIZE = 2048;

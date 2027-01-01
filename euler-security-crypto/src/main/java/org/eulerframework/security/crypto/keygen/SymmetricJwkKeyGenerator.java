@@ -26,6 +26,7 @@ import org.springframework.util.Assert;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -35,6 +36,16 @@ import java.util.UUID;
  * Spring Security's {@link BytesKeyGenerator}.
  */
 public final class SymmetricJwkKeyGenerator implements JwkKeyGenerator {
+
+    /** Standard JWA symmetric {@link EncryptionMethod}s supported out of the box. */
+    public static final List<EncryptionMethod> SUPPORTED_ENCRYPTION_METHODS = List.of(
+            EncryptionMethod.A128GCM,
+            EncryptionMethod.A192GCM,
+            EncryptionMethod.A256GCM,
+            EncryptionMethod.A128CBC_HS256,
+            EncryptionMethod.A192CBC_HS384,
+            EncryptionMethod.A256CBC_HS512
+    );
 
     private final EncryptionMethod encryptionMethod;
     private final BytesKeyGenerator bytesKeyGenerator;

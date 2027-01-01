@@ -29,7 +29,6 @@
         <module>euler-setting</module>
         <module>euler-web-core</module>
         <module>euler-security-crypto</module>
-        <module>euler-security-kms</module>
         <module>euler-security-core</module>
         <module>euler-security-web</module>
         <module>euler-security-webauthn</module>

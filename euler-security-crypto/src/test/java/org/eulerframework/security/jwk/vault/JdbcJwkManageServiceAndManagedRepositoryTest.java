@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.eulerframework.security.kms;
+package org.eulerframework.security.jwk.vault;
 
 import com.google.common.base.Ticker;
 import com.nimbusds.jose.JWEObject;
@@ -68,7 +68,7 @@ class JdbcJwkManageServiceAndManagedRepositoryTest {
         this.db = new EmbeddedDatabaseBuilder()
                 .setType(EmbeddedDatabaseType.H2)
                 .generateUniqueName(true)
-                .addScript("org/eulerframework/security/kms/crypto-jwk-schema.sql")
+                .addScript("org/eulerframework/security/jwk/vault/crypto-jwk-schema.sql")
                 .build();
         this.jdbcTemplate = new JdbcTemplate(this.db);
         this.jwkProtector = new CountingJwkProtector(new JweJwkProtector("master-01", KeyGenerators.secureRandom(32).generateKey()));

@@ -27,6 +27,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -36,6 +37,13 @@ import java.util.UUID;
  * ({@code ES256}, {@code ES384}, {@code ES512}).
  */
 public final class EcJwkKeyGenerator implements JwkKeyGenerator {
+
+    /** Standard NIST ECDSA JWS algorithms supported out of the box. */
+    public static final List<JWSAlgorithm> SUPPORTED_ALGORITHMS = List.of(
+            JWSAlgorithm.ES256,
+            JWSAlgorithm.ES384,
+            JWSAlgorithm.ES512
+    );
 
     private final JWSAlgorithm algorithm;
     private final Curve curve;
